@@ -1,0 +1,42 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Known distances, which the proof checker computes from the definitions.
+
+from Rattle.strsim.specs.Distances use levenshtein, osa
+from native.Bool use eqb
+from std.List use [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- "kitten" and "sitting"
+lev-kitten : levenshtein eqb [ 0x6b, 0x69, 0x74, 0x74, 0x65, 0x6e ] [ 0x73, 0x69, 0x74, 0x74, 0x69, 0x6e, 0x67 ] ≡ 3
+unfolding levenshtein
+lev-kitten = refl
+
+-- "saturday" and "sunday"
+lev-saturday :
+    levenshtein eqb [ 0x73, 0x61, 0x74, 0x75, 0x72, 0x64, 0x61, 0x79 ]
+        [ 0x73, 0x75, 0x6e, 0x64, 0x61, 0x79 ]
+      ≡ 3
+unfolding levenshtein
+lev-saturday = refl
+
+-- "" and "abc"
+lev-nothing : levenshtein eqb [] [ 0x61, 0x62, 0x63 ] ≡ 3
+unfolding levenshtein
+lev-nothing = refl
+
+-- "ab" and "ba"
+lev-swapped : levenshtein eqb [ 0x61, 0x62 ] [ 0x62, 0x61 ] ≡ 2
+unfolding levenshtein
+lev-swapped = refl
+
+-- "ab" and "ba"
+osa-swapped : osa eqb [ 0x61, 0x62 ] [ 0x62, 0x61 ] ≡ 1
+unfolding osa
+osa-swapped = refl
+
+-- "ab" and "bca"
+osa-between : osa eqb [ 0x61, 0x62 ] [ 0x62, 0x63, 0x61 ] ≡ 3
+unfolding osa
+osa-between = refl

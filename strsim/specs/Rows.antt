@@ -1,0 +1,43 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- For the contracts of functions that aren't public
+
+from Prim.Native.Nat use suc, ℕ, ◌-◌
+from Rattle.strsim.specs.Scripts use Anything, Least, Script
+from native.Bool use eqb
+from native.List use get_elem?, length, take
+from std.Bool use Bool, cond
+from std.List use List, [], ◌∷◌
+from std.Option use Option, some
+from std.Path use ◌≡◌
+
+-- A row of the table has the distances to the beginnings of a list, from its first element on.
+abbrev pub Row : {A : Type 0} (Is : List A → ℕ → Type 0) (list : List A) (row : List ℕ) → Type 0
+Row Is list row =
+    (length row ≡ length list) × ((j n : ℕ) → get_elem? row j ≡ some n → Is (take (suc j) list) n)
+
+-- ---- For the distance with swaps that may have something in between
+
+-- One more than the last position of an element that passes the test, or 0 if none does
+unfoldable pub latest : {A : Type 0} (test : A → Bool) → List A → ℕ
+latest test [] = 0
+latest test (x ∷ xs) = cond (eqb (latest test xs) 0) (cond (test x) 1 0) (suc (latest test xs))
+
+mod _ {A : Type 0} (same : A → A → Bool) where
+  abbrev pub Cell : List A → List A → ℕ → Type 0
+  Cell xs ys = Least (Script same Anything xs ys)
+
+  -- What is stored for the element of `ys` at `j`: the last one of `xs` that is the same, and the distance between
+  -- what is before that one and what is before the neighbour at `j - 1`.
+  abbrev pub PartnerAt : (xs ys : List A) (j : ℕ) (partner before : Option ℕ) → Type 0
+  PartnerAt xs ys j partner before =
+      (y : A) (k : ℕ) → get_elem? ys j ≡ some y → partner ≡ some k
+        → (k ≡ latest (λ x. same x y) xs)
+          × ((p n : ℕ) → k ≡ suc p → before ≡ some n → Cell (take p xs) (take (j - 1) ys) n)
+
+  abbrev pub Partners : (xs ys : List A) (partners before : List ℕ) → Type 0
+  Partners xs ys partners before =
+      (length partners ≡ length ys)
+      × (length before ≡ length ys)
+      × ((j : ℕ) → PartnerAt xs ys j (get_elem? partners j) (get_elem? before j))

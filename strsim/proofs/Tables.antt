@@ -1,0 +1,221 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- How a row of distances turns into the next one, from left to right.
+
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_bound, at_end, at_front, at_set_other, at_set_same, at_take, drop_next, take_at
+from Rattle.strsim.specs.Distances use cost, differing, levenshtein, osa
+from Rattle.strsim.specs.Lemmas.Endings use least_le_max
+from Rattle.strsim.specs.Lemmas.Levenshtein use lev-last, lev-le-max, lev-nil
+from Rattle.strsim.specs.Lemmas.Osa use osa-nil, osa-plain, osa-swapped, osa_least
+from Rattle.strsim.specs.Rows use Row
+from Rattle.strsim.specs.Scripts use Nothing
+from native.List use
+    drop, drop_of_length-le, get_elem?, length, length-append, length-set, length-take, length-take_of_le, set, take
+from std.Bool use Bool, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub some_is : {A : Type 0} {x y : A} → some x ≡ some y → x ≡ y
+some_is same = cc
+
+-- A list with one more element, if each is known from its position
+pub one_pushed : (value : ℕ → ℕ) (row : List ℕ) (new : ℕ)
+    → ((j : ℕ) → j < length row → get_elem? row j ≡ some (value j))
+    → new ≡ value (length row)
+    → (j : ℕ) → j < length (row ++ [ new ]) → get_elem? (row ++ [ new ]) j ≡ some (value j)
+one_pushed value row new old is j inside =
+    let cases : (j < length row) ⊎ (j ≡ length row) = omega only (inside, length-append row [ new ]) in
+    elim cases [
+      inl earlier ↦ at_front row [ new ] j earlier ∙ old j earlier
+    | inr last ↦ ap (get_elem? (row ++ [ new ])) last ∙ at_end row new ∙ ap some (is ∙ ap value (sym last))
+    ]
+
+mod _ {A : Type 0} where
+  -- The first `j` places have the new distances, and the others still have the old ones.
+  abbrev pub Mixed : (Old New : List A → ℕ → Type 0) (ys : List A) (j : ℕ) (row : List ℕ) → Type 0
+  Mixed Old New ys j row =
+      (length row ≡ length ys)
+      × ((k n : ℕ) → get_elem? row k ≡ some n → k < j → New (take (suc k) ys) n)
+      × ((k n : ℕ) → get_elem? row k ≡ some n → j ≤ k → Old (take (suc k) ys) n)
+
+  pub counted_row : (ys : List A) (row : List ℕ)
+      → length row ≤ length ys
+      → length ys ≤ length row
+      → ((j : ℕ) → j < length row → get_elem? row j ≡ some (suc j))
+      → Row (λ zs n. n ≡ length zs) ys row
+  counted_row ys row less more counts =
+      (omega, λ j n is.
+        let inside = at_bound row j is in
+        some_is (sym is ∙ counts j inside) ∙ sym (length-take_of_le (suc j) ys (omega only (inside, less))))
+
+  mod _ (Old New : List A → ℕ → Type 0) (ys : List A) where
+    pub mixed-start : (row : List ℕ) → Row Old ys row → Mixed Old New ys 0 row
+    mixed-start row it = (it.0, λ k n is less. absurd omega, λ k n is _. it.1 k n is)
+
+    pub mixed-next : (j : ℕ) (row : List ℕ) (value : ℕ)
+        → Mixed Old New ys j row → j < length ys → New (take (suc j) ys) value
+          → Mixed Old New ys (j + 1) (set row j value)
+    mixed-next j row value it less new = (length-set row j value ∙ it.0, before, after)
+      where
+        before : (k n : ℕ) → get_elem? (set row j value) k ≡ some n → k < j + 1 → New (take (suc k) ys) n
+        before k n is near =
+            let cases : (k < j) ⊎ (j ≡ k) = omega in
+            elim cases [
+              inl earlier ↦ it.1 k n (sym (at_set_other row j k value (λ same. absurd omega)) ∙ is) earlier
+            | inr here ↦
+                let same : value ≡ n =
+                  some_is (sym (at_set_same row j value (omega only (less, it.0)))
+                    ∙ ap (get_elem? (set row j value)) here ∙ is) in
+                subst (New (take (suc k) ys)) same (subst (λ i. New (take (suc i) ys) value) here new)
+            ]
+
+        after : (k n : ℕ) → get_elem? (set row j value) k ≡ some n → j + 1 ≤ k → Old (take (suc k) ys) n
+        after k n is far =
+            it.2 k n (sym (at_set_other row j k value (λ same. absurd omega)) ∙ is) omega
+
+    pub mixed-end : (j : ℕ) (row : List ℕ) → Mixed Old New ys j row → length ys ≤ j → Row New ys row
+    mixed-end j row it all = (it.0, λ k n is. it.1 k n is (omega only (at_bound row k is, all, it.0)))
+
+-- ---- One place further
+
+pub last_of_take : {A : Type 0} (xs : List A) (i : ℕ) (front : List A) (x : A)
+    → i ≤ length xs → take i xs ≡ front ++ [ x ] → (i ≡ suc (length front)) × (get_elem? xs (length front) ≡ some x)
+last_of_take xs i front x inside is =
+    let count : i ≡ suc (length front) =
+      omega only (sym (length-take_of_le i xs inside) ∙ ap length is, length-append front [ x ]) in
+    (count, sym (at_take xs i (length front) (omega only count)) ∙ ap (λ it. get_elem? it (length front)) is
+        ∙ at_end front x)
+
+mod _ {A : Type 0} (same : A → A → Bool) where
+  pub hamming-step : (xs ys : List A) (i : ℕ) {x y : A}
+      → get_elem? xs i ≡ some x
+      → get_elem? ys i ≡ some y
+      → differing same (drop i xs) (drop i ys) ≡ cost same x y + differing same (drop (i + 1) xs) (drop (i + 1) ys)
+  hamming-step xs ys i at_x at_y = ap₂ (differing same) (drop_next xs i at_x) (drop_next ys i at_y)
+
+  pub hamming-end : (xs ys : List A) (i : ℕ) → length xs ≤ i → differing same (drop i xs) (drop i ys) ≡ 0
+  hamming-end xs ys i all = ap (λ it. differing same it (drop i ys)) (drop_of_length-le xs all)
+
+  pub lev-step : (xs ys : List A) (i j : ℕ) {x y : A} (corner left above : ℕ)
+      → get_elem? xs i ≡ some x
+      → get_elem? ys j ≡ some y
+      → corner ≡ levenshtein same (take i xs) (take j ys)
+      → left ≡ levenshtein same (take (i + 1) xs) (take j ys)
+      → above ≡ levenshtein same (take i xs) (take (suc j) ys)
+      → min (min (corner + cost same x y) (above + 1)) (left + 1) ≡ levenshtein same (take (i + 1) xs) (take (suc j) ys)
+  lev-step xs ys i j {x} {y} corner left above at_x at_y is_corner is_left is_above =
+      let next : i + 1 ≡ suc i = omega in
+      let more : take (i + 1) xs ≡ take i xs ++ [ x ] = ap (λ n. take n xs) next ∙ take_at xs i at_x in
+      let more' : take (suc j) ys ≡ take j ys ++ [ y ] = take_at ys j at_y in
+      let last = lev-last same (take i xs) x (take j ys) y in
+      rw (more, more') (omega only (last,
+        is_corner,
+        is_left ∙ ap (λ it. levenshtein same it (take j ys)) more,
+        is_above ∙ ap (levenshtein same (take i xs)) more'))
+
+  -- No distance between beginnings is larger than the longer list.
+  pub lev-small : (xs ys : List A) (i j n : ℕ) → n ≡ levenshtein same (take i xs) (take j ys)
+        → n ≤ max (length xs) (length ys)
+  lev-small xs ys i j n is =
+      omega only (is, lev-le-max same (take i xs) (take j ys), length-take i xs, length-take j ys)
+
+  pub lev-start : (xs : List A) (i : ℕ) → i ≤ length xs → i ≡ levenshtein same (take i xs) []
+  lev-start xs i inside = sym (lev-nil same (take i xs) ∙ length-take_of_le i xs inside)
+
+  -- ---- With swaps
+
+  pub osa-of_nil : (ys : List A) → osa same [] ys ≡ length ys
+  unfolding osa
+  osa-of_nil ys = refl
+
+  pub osa-small : (xs ys : List A) (i j n : ℕ) → n ≡ osa same (take i xs) (take j ys) → n ≤ max (length xs) (length ys)
+  osa-small xs ys i j n is =
+      omega only (is, least_le_max same Nothing (osa_least same (take i xs) (take j ys)), length-take i xs,
+          length-take j ys)
+
+  pub osa-start : (xs : List A) (i : ℕ) → i ≤ length xs → i ≡ osa same (take i xs) []
+  osa-start xs i inside = sym (osa-nil same (take i xs) ∙ length-take_of_le i xs inside)
+
+  -- The last two elements don't swap.
+  pub osa-step : (xs ys : List A) (i j : ℕ) {x y : A} (corner left above : ℕ)
+      → get_elem? xs i ≡ some x
+      → get_elem? ys j ≡ some y
+      → corner ≡ osa same (take i xs) (take j ys)
+      → left ≡ osa same (take (i + 1) xs) (take j ys)
+      → above ≡ osa same (take i xs) (take (suc j) ys)
+      → ((i' j' : ℕ) (x' y' : A) → i ≡ suc i' → j ≡ suc j' → get_elem? xs i' ≡ some x' → get_elem? ys j' ≡ some y'
+        → same x' y ≡ true → same x y' ≡ true → ⊥)
+      → min (corner + cost same x y) (min left above + 1) ≡ osa same (take (i + 1) xs) (take (suc j) ys)
+  osa-step xs ys i j {x} {y} corner left above at_x at_y is_corner is_left is_above never =
+      let next : i + 1 ≡ suc i = omega in
+      let more : take (i + 1) xs ≡ take i xs ++ [ x ] = ap (λ n. take n xs) next ∙ take_at xs i at_x in
+      let more' : take (suc j) ys ≡ take j ys ++ [ y ] = take_at ys j at_y in
+      let last = osa-plain same (take i xs) x (take j ys) y (λ front x' front' y' from from' one other.
+        let (count, at) = last_of_take xs i front x' (omega only (at_bound xs i at_x)) from in
+        let (count', at') = last_of_take ys j front' y' (omega only (at_bound ys j at_y)) from' in
+        never (length front) (length front') x' y' count count' at at' one other) in
+      rw (more, more') (omega only (last,
+        is_corner,
+        is_left ∙ ap (λ it. osa same it (take j ys)) more,
+        is_above ∙ ap (osa same (take i xs)) more'))
+
+  pub osa-swap_step : (xs ys : List A) (i j : ℕ) {x x' y y' : A} (corner left above farther : ℕ)
+      → get_elem? xs i ≡ some x'
+      → get_elem? xs (suc i) ≡ some x
+      → get_elem? ys j ≡ some y'
+      → get_elem? ys (suc j) ≡ some y
+      → same x' y ≡ true
+      → same x y' ≡ true
+      → corner ≡ osa same (take (suc i) xs) (take (suc j) ys)
+      → left ≡ osa same (take (suc (suc i)) xs) (take (suc j) ys)
+      → above ≡ osa same (take (suc i) xs) (take (suc (suc j)) ys)
+      → farther ≡ osa same (take i xs) (take j ys)
+      → min (min (corner + cost same x y) (min left above + 1)) (farther + 1)
+        ≡ osa same (take (suc (suc i)) xs) (take (suc (suc j)) ys)
+  osa-swap_step xs ys i j {x} {x'} {y} {y'} corner left above farther at_x' at_x at_y' at_y one other
+      is_corner is_left is_above is_farther =
+      let before : take (suc i) xs ≡ take i xs ++ [ x' ] = take_at xs i at_x' in
+      let before' : take (suc j) ys ≡ take j ys ++ [ y' ] = take_at ys j at_y' in
+      let more : take (suc (suc i)) xs ≡ take i xs ++ [ x' ] ++ [ x ] =
+        take_at xs (suc i) at_x ∙ ap (λ it. it ++ [ x ]) before in
+      let more' : take (suc (suc j)) ys ≡ take j ys ++ [ y' ] ++ [ y ] =
+        take_at ys (suc j) at_y ∙ ap (λ it. it ++ [ y ]) before' in
+      rw (more, more') (omega only (osa-swapped same (take i xs) x' x (take j ys) y' y one other,
+        is_corner ∙ ap₂ (osa same) before before',
+        is_left ∙ ap₂ (osa same) more before',
+        is_above ∙ ap₂ (osa same) before more',
+        is_farther))
+
+  -- The same for numbers as the code has them
+  pub osa-swap_here : (xs ys : List A) (i j : ℕ) {x x' y y' : A} (corner left above farther : ℕ)
+      → 0 < i
+      → 0 < j
+      → get_elem? xs (i - 1) ≡ some x'
+      → get_elem? xs i ≡ some x
+      → get_elem? ys (j - 1) ≡ some y'
+      → get_elem? ys j ≡ some y
+      → same x' y ≡ true
+      → same x y' ≡ true
+      → corner ≡ osa same (take i xs) (take j ys)
+      → left ≡ osa same (take (i + 1) xs) (take j ys)
+      → above ≡ osa same (take i xs) (take (suc j) ys)
+      → farther ≡ osa same (take (i - 1) xs) (take (j - 1) ys)
+      → min (min (corner + cost same x y) (min left above + 1)) (farther + 1)
+        ≡ osa same (take (i + 1) xs) (take (suc j) ys)
+  osa-swap_here xs ys zero j _ _ _ _ some' _ _ _ _ _ _ _ _ _ _ _ = absurd omega
+  osa-swap_here xs ys (suc i) zero _ _ _ _ _ some' _ _ _ _ _ _ _ _ _ _ = absurd omega
+  osa-swap_here xs ys (suc i) (suc j) corner left above farther _ _ at_x' at_x at_y' at_y one other
+      is_corner is_left is_above is_farther =
+      let more : suc i + 1 ≡ suc (suc i) = omega in
+      let less : suc i - 1 ≡ i = omega in
+      let less' : suc j - 1 ≡ j = omega in
+      osa-swap_step xs ys i j corner left above farther
+          (ap (get_elem? xs) (sym less) ∙ at_x') at_x (ap (get_elem? ys) (sym less') ∙ at_y') at_y one other is_corner
+          (is_left ∙ ap (λ n. osa same (take n xs) (take (suc j) ys)) more) is_above
+          (is_farther ∙ ap₂ (λ n m. osa same (take n xs) (take m ys)) less less')
+        ∙ ap (λ n. osa same (take n xs) (take (suc (suc j)) ys)) (sym more)

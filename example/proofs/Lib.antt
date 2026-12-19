@@ -1,0 +1,25 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌<◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
+from Rattle.example.crate.needs use closest-returns-clause-found-goal
+from native.List use get_elem?
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+pub closest-returns-clause-found {𝓁} : closest-returns-clause-found-goal {𝓁}
+closest-returns-clause-found known i is =
+    let names = known.args.names.now in
+    let (_, (name, at, is_least), least) = known.loop-i.invariant in
+    let here : i ≡ known.loop-i.best = cc in
+    (name, ap (get_elem? names) here ∙ at,
+      λ j other at'.
+        let inside : j < known.loop-i.i =
+          omega only (at_bound names j at', known.loop-i-test.is, known.len-2.ensures.value) in
+        omega only (is_least, least j other inside at'))

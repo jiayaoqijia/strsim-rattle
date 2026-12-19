@@ -1,0 +1,43 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Taking one character after the other from a text
+
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Characters use characters_back, length-encode_all
+from Rattle.core.specs.Lemmas.Text.Utf8 use encode_length, utf8_after
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.core.specs.Text.Utf8 use IsFirst, IsUtf8, Takes, encode
+from native.List use length, length-append
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, some
+from std.Path use ap, subst, sym, ◌∙◌, ◌≡◌
+
+pub one_taken : {text : List ℕ} (c : ℕ) (rest : List ℕ)
+    → IsFirst text c rest
+    → IsUtf8 text
+    → IsUtf8 rest × (characters_of text ≡ c ∷ characters_of rest) × (length rest < length text)
+one_taken {text} c rest first whole =
+    let after = utf8_after c rest first whole in
+    let (later, scalars, same) = after in
+    let all : text ≡ encode c ++ _ = first.1 ∙ ap (λ it. encode c ++ it) same in
+    (after,
+      ap characters_of all ∙ characters_back (c ∷ later) (first.0, scalars)
+        ∙ ap (λ it. c ∷ it) (sym (characters_back later scalars) ∙ ap characters_of (sym same)),
+      omega only (ap length first.1, length-append (encode c) rest, encode_length c))
+
+pub taken : {text rest : List ℕ} {found : Option ℕ} (c : ℕ)
+    → Takes IsFirst text found rest
+    → found ≡ some c
+    → IsUtf8 text
+    → IsUtf8 rest × (characters_of text ≡ c ∷ characters_of rest) × (length rest < length text)
+taken {text} {rest} c it is whole = one_taken c rest (subst (λ f. Takes IsFirst text f rest) is it) whole
+
+pub no_more : {text : List ℕ} → text ≡ [] → characters_of text ≡ []
+no_more nothing = ap characters_of nothing
+
+-- There are no more characters than bytes.
+pub not_longer : (text : List ℕ) → IsUtf8 text → length (characters_of text) ≤ length text
+not_longer text (characters, scalars, same) =
+    omega only (ap length (ap characters_of same ∙ characters_back characters scalars), ap length same,
+      length-encode_all characters)

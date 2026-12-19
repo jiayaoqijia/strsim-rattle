@@ -1,0 +1,115 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The Levenshtein distance is the least number of edits.
+
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌≤◌
+from Rattle.strsim.specs.Lemmas.Endings use which
+from Rattle.strsim.specs.Lemmas.Levenshtein use cost_le, lev-nil
+from Rattle.strsim.specs.Distances use cost, levenshtein
+from Rattle.strsim.specs.Edits use Changes, Edit, delete, insert, next, none, replace
+from Rattle.strsim.specs.Scripts use Least
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use refl, subst, sym, ◌≡◌
+
+mod _ {A : Type 0} where
+  abbrev pub Edits : List A → List A → ℕ → Type 0
+  Edits = Changes Edit
+
+  pub counted : {xs ys : List A} {m n : ℕ} → m ≡ n → Edits xs ys m → Edits xs ys n
+  counted same edits = subst (Edits _ _) same edits
+
+  pub beside : (x : A) {xs ys : List A} {n : ℕ} → Edits xs ys n → Edits (x ∷ xs) (x ∷ ys) n
+  beside x none = none
+  beside x (next edit more) = next (one edit) (beside x more)
+    where
+      one : {xs ys : List A} → Edit xs ys → Edit (x ∷ xs) (x ∷ ys)
+      one (insert front y back) = insert (x ∷ front) y back
+      one (delete front y back) = delete (x ∷ front) y back
+      one (replace front y z back) = replace (x ∷ front) y z back
+
+  pub inserted : (ys : List A) → Edits [] ys (length ys)
+  inserted [] = none
+  inserted (y ∷ ys) = counted omega (next (insert [] y []) (beside y (inserted ys)))
+
+  pub deleted : (xs : List A) → Edits xs [] (length xs)
+  deleted [] = none
+  deleted (x ∷ xs) = counted omega (next (delete [] x xs) (deleted xs))
+
+mod _ {A : Type 0} (same : A → A → Bool) (equal : (x y : A) → same x y ≡ true → x ≡ y)
+    (reflexive : (x : A) → same x x ≡ true) where
+  pub lev_reached : (xs ys : List A) → Edits xs ys (levenshtein same xs ys)
+  unfolding levenshtein
+  lev_reached [] ys = inserted ys
+  lev_reached (x ∷ xs) [] = deleted (x ∷ xs)
+  lev_reached (x ∷ xs) (y ∷ ys) =
+      pick (lev_reached xs ys) (lev_reached xs (y ∷ ys)) (lev_reached (x ∷ xs) ys)
+    where
+      met : (b : Bool) → same x y ≡ b → {n : ℕ} → Edits xs ys n → Edits (x ∷ xs) (y ∷ ys) (cond b 0 1 + n)
+      met true is edits = counted omega (subst (λ z. Edits (x ∷ xs) (z ∷ ys) _) (equal x y is) (beside x edits))
+      met false is edits = counted omega (next (replace [] x y xs) (beside y edits))
+
+      pick : {both left up : ℕ} → Edits xs ys both → Edits xs (y ∷ ys) left → Edits (x ∷ xs) ys up
+        → Edits (x ∷ xs) (y ∷ ys) (min (cost same x y + both) (min (1 + left) (1 + up)))
+      pick {both} {left} {up} one two three = elim (which (cost same x y + both) (min (1 + left) (1 + up))) [
+          inl it ↦ counted (sym it) (met (same x y) refl one)
+        | inr it ↦ elim (which (1 + left) (1 + up)) [
+            inl that ↦ counted (omega only (it, that)) (next (delete [] x xs) two)
+          | inr that ↦ counted (omega only (it, that)) (next (insert [] y (x ∷ xs)) (beside y three))
+          ]
+        ]
+
+  -- ---- One edit changes the distance by at most 1.
+
+  pub lev-longer : (xs : List A) (z : A) (zs : List A) → levenshtein same xs (z ∷ zs) ≤ 1 + levenshtein same xs zs
+  unfolding levenshtein
+  lev-longer [] z zs = omega
+  lev-longer (x ∷ xs) z [] = omega
+  lev-longer (x ∷ xs) z (w ∷ zs) = omega
+
+  pub lev-less : (x : A) (xs zs : List A) → levenshtein same xs zs ≤ 1 + levenshtein same (x ∷ xs) zs
+  unfolding levenshtein
+  lev-less x xs [] = omega (lev-nil same xs)
+  lev-less x xs (z ∷ zs) = omega (lev-longer xs z zs, lev-less x xs zs)
+
+  pub lev-more : (x : A) (xs zs : List A) → levenshtein same (x ∷ xs) zs ≤ 1 + levenshtein same xs zs
+  unfolding levenshtein
+  lev-more x xs [] = omega (lev-nil same xs)
+  lev-more x xs (z ∷ zs) = omega
+
+  pub lev-other : (x y : A) (xs zs : List A) → levenshtein same (x ∷ xs) zs ≤ 1 + levenshtein same (y ∷ xs) zs
+  unfolding levenshtein
+  lev-other x y xs [] = omega
+  lev-other x y xs (z ∷ zs) = omega (lev-other x y xs zs, cost_le same x z, cost_le same y z)
+
+  -- What holds for two lists holds behind the same front.
+  behind : (front : List A) {xs ys : List A}
+      → ((zs : List A) → levenshtein same xs zs ≤ 1 + levenshtein same ys zs)
+      → (zs : List A) → levenshtein same (front ++ xs) zs ≤ 1 + levenshtein same (front ++ ys) zs
+  unfolding levenshtein
+  behind [] near zs = near zs
+  behind (a ∷ front) near [] =
+      omega (near [], behind front near [], lev-nil same (front ++ _), lev-nil same (front ++ _))
+  behind (a ∷ front) near (z ∷ zs) =
+      omega (behind front near zs, behind front near (z ∷ zs), behind (a ∷ front) near zs)
+
+  pub lev_edit : {xs ys : List A} → Edit xs ys → (zs : List A) → levenshtein same xs zs ≤ 1 + levenshtein same ys zs
+  lev_edit (insert front y back) zs = behind front (lev-less y back) zs
+  lev_edit (delete front x back) zs = behind front (lev-more x back) zs
+  lev_edit (replace front x y back) zs = behind front (lev-other x y back) zs
+
+  lev-itself : (xs : List A) → levenshtein same xs xs ≤ 0
+  unfolding levenshtein
+  lev-itself [] = omega
+  lev-itself (x ∷ xs) = rw (reflexive x) (omega (lev-itself xs))
+
+  -- No way of n edits is shorter than the distance.
+  pub lev_lower : {xs ys : List A} {n : ℕ} → Edits xs ys n → levenshtein same xs ys ≤ n
+  lev_lower {xs} none = lev-itself xs
+  lev_lower {ys = ys} (next edit more) = omega only (lev_edit edit ys, lev_lower more)
+
+  pub lev_least : (xs ys : List A) → Least (Edits xs ys) (levenshtein same xs ys)
+  lev_least xs ys = (lev_reached xs ys, λ n edits. lev_lower edits)

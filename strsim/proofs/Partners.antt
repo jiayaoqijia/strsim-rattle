@@ -1,0 +1,328 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The steps of the distance with swaps that may have something in between
+
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same, take_at
+from Rattle.strsim.crate.proofs.Tables use some_is
+from Rattle.strsim.specs.Distances use cost
+from Rattle.strsim.specs.Lemmas.Endings use least_deleted, least_inserted, least_le_max
+from Rattle.strsim.specs.Lemmas.Swaps use cell-alone, cell-far, cell-same, cell-swap, latest-keep, latest-le, latest-new
+from Rattle.strsim.specs.Rows use Cell, PartnerAt, Partners, Row, latest
+from Rattle.strsim.specs.Scripts use Anything
+from native.List use
+    get_elem?, length, length-set, length-take, length-take_of_le, replicate, set, take, take-take, take_left
+from native.Nat use le_refl
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub all_zero : (count j n : ℕ) → get_elem? (replicate count 0) j ≡ some n → n ≡ 0
+unfolding replicate
+all_zero zero j n is = absurd (omega only (at_bound [] j is))
+all_zero (suc count) zero n is = sym (some_is is)
+all_zero (suc count) (suc j) n is = all_zero count j n is
+
+mod _ {A : Type 0} (same : A → A → Bool) where
+  abbrev Is : List A → List A → ℕ → Type 0
+  Is = Cell same
+
+  -- The first `j` elements of `ys` have their partners among one more element than the others.
+  abbrev pub Renewed : (xs xs' ys : List A) (j : ℕ) (partners before : List ℕ) → Type 0
+  Renewed xs xs' ys j partners before =
+      (length partners ≡ length ys)
+      × (length before ≡ length ys)
+      × ((k : ℕ) → k < j → PartnerAt same xs' ys k (get_elem? partners k) (get_elem? before k))
+      × ((k : ℕ) → j ≤ k → PartnerAt same xs ys k (get_elem? partners k) (get_elem? before k))
+
+  -- The partner of `x` among the first `j` elements of `ys`, and the distance from `older` to what is before that
+  abbrev pub Column : (x : A) (older ys : List A) (j partner rest : ℕ) → Type 0
+  Column x older ys j partner rest =
+      (partner ≡ latest (λ y. same x y) (take j ys))
+      × ((l : ℕ) → partner ≡ suc l → Is older (take l ys) rest)
+
+  pub cell-small : (xs ys : List A) (i j : ℕ) {n : ℕ} → Is (take i xs) (take j ys) n → n ≤ max (length xs) (length ys)
+  cell-small xs ys i j least =
+      omega only (least_le_max same Anything least, length-take i xs, length-take j ys)
+
+  pub cell-start : (xs : List A) (i : ℕ) → i ≤ length xs → Is (take i xs) [] i
+  cell-start xs i inside =
+      subst (Is (take i xs) []) (length-take_of_le i xs inside) (least_deleted same Anything (take i xs))
+
+  take-left' : (xs ys : List A) (n : ℕ) → length xs ≡ n → take n (xs ++ ys) ≡ xs
+  take-left' xs ys n is = ap (λ m. take m (xs ++ ys)) (sym is) ∙ take_left xs ys
+
+  mod _ (all ys : List A) (i j : ℕ) {x y : A} (at_x : get_elem? all i ≡ some x) (at_y : get_elem? ys j ≡ some y) where
+    more : take (i + 1) all ≡ take i all ++ [ x ]
+    more = let next : i + 1 ≡ suc i = omega in ap (λ n. take n all) next ∙ take_at all i at_x
+
+    more' : take (suc j) ys ≡ take j ys ++ [ y ]
+    more' = take_at ys j at_y
+
+    in_all : i < length all
+    in_all = at_bound all i at_x
+
+    in_ys : j < length ys
+    in_ys = at_bound ys j at_y
+
+    size : length (take i all) ≡ i
+    size = length-take_of_le i all (omega only in_all)
+
+    size' : length (take j ys) ≡ j
+    size' = length-take_of_le j ys (omega only in_ys)
+
+    take_both : (p n : ℕ) → p ≤ n → take p (take n all) ≡ take p all
+    take_both p n less = take-take p n all ∙ ap (λ m. take m all) (omega only less)
+
+    -- ---- The tables
+
+    pub renewed-hit : (partners before : List ℕ) (beside : ℕ)
+        → same x y ≡ true
+        → Is (take i all) (take (j - 1) ys) beside
+        → Renewed (take i all) (take (i + 1) all) ys j partners before
+        → Renewed (take i all) (take (i + 1) all) ys (j + 1) (set partners j (i + 1)) (set before j beside)
+    renewed-hit partners before beside equal is_beside it =
+        (length-set partners j (i + 1) ∙ it.0, length-set before j beside ∙ it.1, new, old)
+      where
+        fresh : PartnerAt same (take (i + 1) all) ys j (some (i + 1)) (some beside)
+        fresh y' k at is =
+            let is_y : y ≡ y' = some_is (sym at_y ∙ at) in
+            let is_k : suc i ≡ k = omega ∙ some_is is in
+            (sym is_k ∙ ap suc (sym size)
+                ∙ sym (latest-new (λ x'. same x' y') (take i all) x (subst (λ z. same x z ≡ true) is_y equal))
+                ∙ ap (latest (λ x'. same x' y')) (sym more),
+              λ p n is_p is_n.
+                let here : p ≡ i = omega only (is_p, is_k) in
+                let first : take p (take (i + 1) all) ≡ take i all =
+                  ap₂ take here more ∙ take-left' (take i all) [ x ] i size in
+                subst (Is (take p (take (i + 1) all)) (take (j - 1) ys)) (some_is is_n)
+                  (subst (λ it. Is it (take (j - 1) ys) beside) (sym first) is_beside))
+
+        new : (k : ℕ) → k < j + 1
+            → PartnerAt same (take (i + 1) all) ys k
+              (get_elem? (set partners j (i + 1)) k) (get_elem? (set before j beside) k)
+        new k near =
+            let cases : (k < j) ⊎ (j ≡ k) = omega in
+            elim cases [
+              inl earlier ↦
+                subst (λ it. PartnerAt same (take (i + 1) all) ys k it (get_elem? (set before j beside) k))
+                  (sym (at_set_other partners j k (i + 1) (λ is. absurd omega)))
+                  (subst (λ it. PartnerAt same (take (i + 1) all) ys k (get_elem? partners k) it)
+                    (sym (at_set_other before j k beside (λ is. absurd omega))) (it.2 k earlier))
+            | inr here ↦
+                subst (λ n. PartnerAt same (take (i + 1) all) ys n (get_elem? (set partners j (i + 1)) n)
+                  (get_elem? (set before j beside) n)) here
+                  (subst (λ it. PartnerAt same (take (i + 1) all) ys j it (get_elem? (set before j beside) j))
+                    (sym (at_set_same partners j (i + 1) (omega only (in_ys, it.0))))
+                    (subst (λ it. PartnerAt same (take (i + 1) all) ys j (some (i + 1)) it)
+                      (sym (at_set_same before j beside (omega only (in_ys, it.1)))) fresh))
+            ]
+
+        old : (k : ℕ) → j + 1 ≤ k
+            → PartnerAt same (take i all) ys k
+              (get_elem? (set partners j (i + 1)) k) (get_elem? (set before j beside) k)
+        old k far =
+            subst (λ it. PartnerAt same (take i all) ys k it (get_elem? (set before j beside) k))
+              (sym (at_set_other partners j k (i + 1) (λ is. absurd omega)))
+              (subst (λ it. PartnerAt same (take i all) ys k (get_elem? partners k) it)
+                (sym (at_set_other before j k beside (λ is. absurd omega))) (it.3 k omega))
+
+    pub renewed-miss : (partners before : List ℕ)
+        → same x y ≡ false
+        → Renewed (take i all) (take (i + 1) all) ys j partners before
+        → Renewed (take i all) (take (i + 1) all) ys (j + 1) partners before
+    renewed-miss partners before differ it = (it.0, it.1, new, λ k far. it.3 k omega)
+      where
+        kept : PartnerAt same (take (i + 1) all) ys j (get_elem? partners j) (get_elem? before j)
+        kept y' k at is =
+            let is_y : y ≡ y' = some_is (sym at_y ∙ at) in
+            let (latest_is, rest) = it.3 j (le_refl j) y' k at is in
+            (latest_is ∙ sym (ap (latest (λ x'. same x' y')) more
+                ∙ latest-keep (λ x'. same x' y') (take i all) x (subst (λ z. same x z ≡ false) is_y differ)),
+              λ p n is_p is_n.
+                let early : p ≤ i =
+                  omega only (is_p, latest_is, latest-le (λ x'. same x' y') (take i all), size) in
+                let first : take p (take i all) ≡ take p (take (i + 1) all) =
+                  take_both p i early ∙ sym (take_both p (i + 1) (omega only early)) in
+                subst (λ it. Is it (take (j - 1) ys) n) first (rest p n is_p is_n))
+
+        new : (k : ℕ) → k < j + 1 → PartnerAt same (take (i + 1) all) ys k (get_elem? partners k) (get_elem? before k)
+        new k near =
+            let cases : (k < j) ⊎ (j ≡ k) = omega in
+            elim cases [
+              inl earlier ↦ it.2 k earlier
+            | inr here ↦
+                subst (λ n. PartnerAt same (take (i + 1) all) ys n
+                  (get_elem? partners n) (get_elem? before n)) here kept
+            ]
+
+    pub column-hit : (older : List A) (far : ℕ)
+        → same x y ≡ true → Is older (take j ys) far → Column x older ys (j + 1) (j + 1) far
+    column-hit older far equal is_far =
+        let next : j + 1 ≡ suc j = omega in
+        (next ∙ ap suc (sym size') ∙ sym (latest-new (λ y'. same x y') (take j ys) y equal)
+            ∙ ap (latest (λ y'. same x y')) (sym more' ∙ ap (λ n. take n ys) (sym next)),
+          λ l is. subst (λ n. Is older (take n ys) far) (omega only is) is_far)
+
+    pub column-miss : (older : List A) (partner rest : ℕ)
+        → same x y ≡ false → Column x older ys j partner rest → Column x older ys (j + 1) partner rest
+    column-miss older partner rest differ it =
+        let next : suc j ≡ j + 1 = omega in
+        (it.0 ∙ sym (latest-keep (λ y'. same x y') (take j ys) y differ)
+            ∙ ap (latest (λ y'. same x y')) (sym more' ∙ ap (λ n. take n ys) next),
+          it.1)
+
+    -- ---- The distance
+
+    mod _ (corner left above : ℕ)
+        (is_corner : Is (take i all) (take j ys) corner)
+        (is_left : Is (take (i + 1) all) (take j ys) left)
+        (is_above : Is (take i all) (take (suc j) ys) above) where
+      is_above' : Is (take i all) (take j ys ++ [ y ]) above
+      is_above' = subst (λ it. Is (take i all) it above) more' is_above
+
+      is_left' : Is (take i all ++ [ x ]) (take j ys) left
+      is_left' = subst (λ it. Is it (take j ys) left) more is_left
+
+      back : {m n : ℕ} → Is (take i all ++ [ x ]) (take j ys ++ [ y ]) m → m ≡ n
+            → Is (take (i + 1) all) (take (suc j) ys) n
+      back {m} it is =
+          subst (Is (take (i + 1) all) (take (suc j) ys)) is
+            (subst (λ it. Is it (take (suc j) ys) m) (sym more) (subst
+              (λ it. Is (take i all ++ [ x ]) it m) (sym more') it))
+
+      free : same x y ≡ true → cost same x y ≡ 0
+      free equal = rw equal refl
+
+      costly : same x y ≡ false → cost same x y ≡ 1
+      costly differ = rw differ refl
+
+      pub cell-hit : same x y ≡ true
+          → Is (take (i + 1) all) (take (suc j) ys) (min (min (left + 1) (above + 1)) corner)
+      cell-hit equal =
+          back (cell-same same (take i all) x (take j ys) y is_corner is_above' is_left' equal) (omega only
+            (free equal))
+
+      pub cell-miss : same x y ≡ false
+          → (latest (λ x'. same x' y) (take i all) ≡ 0) ⊎ (latest (λ y'. same x y') (take j ys) ≡ 0)
+          → Is (take (i + 1) all) (take (suc j) ys) (min (min (left + 1) (above + 1)) (corner + 1))
+      cell-miss differ none =
+          back (cell-alone same (take i all) x (take j ys) y is_corner is_above' is_left' none) (omega only
+            (costly differ))
+
+      -- The partner of `x` is right before `y`.
+      pub cell-near : (k rest : ℕ) → same x y ≡ false
+          → latest (λ x'. same x' y) (take i all) ≡ k
+          → 0 < k
+          → 0 < j
+          → latest (λ y'. same x y') (take j ys) ≡ j
+          → ((p : ℕ) → k ≡ suc p → Is (take p (take i all)) (take (j - 1) ys) rest)
+          → Is (take (i + 1) all) (take (suc j) ys)
+              (min (min (min (left + 1) (above + 1)) (corner + 1)) (rest + (i - k) + 1))
+      cell-near k rest differ row some' some'' column is_rest =
+          let is_k : k ≡ suc (k - 1) = omega only some' in
+          let is_j : j ≡ suc (j - 1) = omega only some'' in
+          let cut : take (j - 1) (take j ys) ≡ take (j - 1) ys =
+            take-take (j - 1) j ys ∙ ap (λ n. take n ys) omega in
+          back (cell-swap same (take i all) x (take j ys) y is_corner is_above' is_left' (k - 1) (j - 1) rest
+              (row ∙ is_k) (column
+                ∙ is_j) (subst (λ it. Is (take (k - 1) (take i all)) it rest) (sym cut) (is_rest (k - 1) is_k)))
+            (omega only (costly differ, size, size', is_k, is_j))
+
+      -- The partner of `y` is right before `x`.
+      pub cell-near' : (l rest : ℕ) → same x y ≡ false
+          → latest (λ x'. same x' y) (take i all) ≡ i
+          → 0 < i
+          → latest (λ y'. same x y') (take j ys) ≡ l
+          → 0 < l
+          → ((p : ℕ) → l ≡ suc p → Is (take (i - 1) all) (take p ys) rest)
+          → Is (take (i + 1) all) (take (suc j) ys)
+              (min (min (min (left + 1) (above + 1)) (corner + 1)) (rest + (j - l) + 1))
+      cell-near' l rest differ row some' column some'' is_rest =
+          let is_l : l ≡ suc (l - 1) = omega only some'' in
+          let is_i : i ≡ suc (i - 1) = omega only some' in
+          let early : l ≤ j = omega only (column, latest-le (λ y'. same x y') (take j ys), size') in
+          let cut : take (l - 1) (take j ys) ≡ take (l - 1) ys =
+            take-take (l - 1) j ys ∙ ap (λ n. take n ys) (omega only early) in
+          let cut' : take (i - 1) (take i all) ≡ take (i - 1) all = take_both (i - 1) i omega in
+          back (cell-swap same (take i all) x (take j ys) y is_corner is_above' is_left' (i - 1) (l - 1) rest
+              (row ∙ is_i) (column ∙ is_l)
+              (subst (λ it. Is it (take (l - 1) (take j ys)) rest) (sym cut')
+                (subst (λ it. Is (take (i - 1) all) it rest) (sym cut) (is_rest (l - 1) is_l))))
+            (omega only (costly differ, size, size', is_l, is_i))
+
+      pub cell-neither : (k l : ℕ) → same x y ≡ false
+          → latest (λ x'. same x' y) (take i all) ≡ k
+          → latest (λ y'. same x y') (take j ys) ≡ l
+          → 0 < k
+          → 0 < l
+          → k ≢ i
+          → l ≢ j
+          → Is (take (i + 1) all) (take (suc j) ys) (min (min (left + 1) (above + 1)) (corner + 1))
+      cell-neither k l differ row column some' some'' far far' =
+          let is_k : k ≡ suc (k - 1) = omega only some' in
+          let is_l : l ≡ suc (l - 1) = omega only some'' in
+          let less : k ≤ i = omega only (row, latest-le (λ x'. same x' y) (take i all), size) in
+          let less' : l ≤ j = omega only (column, latest-le (λ y'. same x y') (take j ys), size') in
+          back (cell-far same (take i all) x (take j ys) y is_corner is_above' is_left' (k - 1) (l - 1)
+              (row ∙ is_k) (column ∙ is_l)
+              (omega (size, is_k, less, far)) (omega (size', is_l, less', far')))
+            (omega only (costly differ))
+
+  -- ---- The start and the end of the loops
+
+  pub renewed-start : (xs xs' ys : List A) (partners before : List ℕ)
+      → Partners same xs ys partners before → Renewed xs xs' ys 0 partners before
+  renewed-start xs xs' ys partners before it = (it.0, it.1, λ k less. absurd omega, λ k _. it.2 k)
+
+  pub renewed-end : (xs xs' ys : List A) (j : ℕ) (partners before : List ℕ)
+      → length ys ≤ j → Renewed xs xs' ys j partners before → Partners same xs' ys partners before
+  renewed-end xs xs' ys j partners before all it =
+      (it.0, it.1, λ k y p at. it.2 k (omega only (at_bound ys k at, all)) y p at)
+
+  pub column-start : (x : A) (older ys : List A) (rest : ℕ) → Column x older ys 0 0 rest
+  unfolding latest
+  column-start x older ys rest = (refl, λ l is. absurd omega)
+
+  pub partners-start : (ys : List A) (zeros : List ℕ)
+      → length zeros ≡ length ys
+      → ((j n : ℕ) → get_elem? zeros j ≡ some n → n ≡ 0)
+      → Partners same [] ys zeros zeros
+  unfolding latest
+  partners-start ys zeros size all =
+      (size, size, λ j y k at is. (all j k is, λ p n is_p _. absurd (omega only (all j k is, is_p))))
+
+  pub row-start : (ys : List A) (row : List ℕ)
+      → Row (λ zs n. n ≡ length zs) ys row → Row (Is []) ys row
+  row-start ys row it =
+      (it.0, λ j n is. subst
+          (Is [] (take (suc j) ys)) (sym (it.1 j n is)) (least_inserted same Anything (take (suc j) ys)))
+
+  -- ---- What the code reads
+
+  mod _ (all ys : List A) (i j : ℕ) {y : A} (in_all : i < length all) (at_y : get_elem? ys j ≡ some y) where
+    pub partner_here : (partners before : List ℕ) (k : ℕ)
+        → Renewed (take i all) (take (i + 1) all) ys j partners before
+        → get_elem? partners j ≡ some k
+        → (latest (λ x'. same x' y) (take i all) ≡ k) × (k ≤ i)
+    partner_here partners before k it at =
+        let is = (it.3 j (le_refl j) y k at_y at).0 in
+        (sym is, omega only (is, latest-le (λ x'. same x' y) (take i all), length-take i all))
+
+    pub before_here : (partners before : List ℕ) (k n : ℕ)
+        → Renewed (take i all) (take (i + 1) all) ys j partners before
+        → get_elem? partners j ≡ some k
+        → get_elem? before j ≡ some n
+        → (p : ℕ) → k ≡ suc p → Is (take p (take i all)) (take (j - 1) ys) n
+    before_here partners before k n it at at' p is = (it.3 j (le_refl j) y k at_y at).1 p n is at'
+
+    pub before-small : (p n : ℕ) → Is (take p (take i all)) (take (j - 1) ys) n → n ≤ max (length all) (length ys)
+    before-small p n is =
+        omega only (cell-small (take i all) ys p (j - 1) is, length-take i all)
+
+  pub column-le : {x : A} (older ys : List A) (j partner rest : ℕ) → Column x older ys j partner rest → partner ≤ j
+  column-le {x} older ys j partner rest it =
+      omega only (it.0, latest-le (λ y. same x y) (take j ys), length-take j ys)

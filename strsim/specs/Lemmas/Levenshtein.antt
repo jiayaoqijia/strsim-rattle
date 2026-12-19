@@ -1,0 +1,47 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The specs take the first elements off, and the code goes the other way. So here the last ones come off.
+
+from Prim.Native.Nat use max, min, ◌+◌, ◌≤◌
+from Rattle.strsim.specs.Distances use cost, levenshtein
+from native.List use length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+mod _ {A : Type 0} (same : A → A → Bool) where
+  pub cost_le : (x y : A) → cost same x y ≤ 1
+  cost_le x y = small (same x y)
+    where
+      small : (b : Bool) → cond b 0 1 ≤ 1
+      small true = omega
+      small false = omega
+
+  pub lev-of_nil : (ys : List A) → levenshtein same [] ys ≡ length ys
+  unfolding levenshtein
+  lev-of_nil ys = refl
+
+  pub lev-nil : (xs : List A) → levenshtein same xs [] ≡ length xs
+  unfolding levenshtein
+  lev-nil [] = refl
+  lev-nil (x ∷ xs) = refl
+
+  -- One more element at the end of both
+  pub lev-last : (xs : List A) (x : A) (ys : List A) (y : A)
+      → levenshtein same (xs ++ [ x ]) (ys ++ [ y ])
+        ≡ min (cost same x y + levenshtein same xs ys)
+            (min (1 + levenshtein same xs (ys ++ [ y ])) (1 + levenshtein same (xs ++ [ x ]) ys))
+  unfolding levenshtein
+  lev-last [] x [] y = omega (cost_le x y)
+  lev-last [] x (b ∷ ys) y = omega (lev-last [] x ys y, cost_le x y, cost_le x b, length-append ys [ y ])
+  lev-last (a ∷ xs) x [] y =
+      omega (lev-last xs x [] y, lev-nil xs, lev-nil (xs ++ [ x ]), cost_le x y, cost_le a y, length-append xs [ x ])
+  lev-last (a ∷ xs) x (b ∷ ys) y =
+      omega (lev-last xs x (b ∷ ys) y, lev-last (a ∷ xs) x ys y, lev-last xs x ys y)
+
+  pub lev-le-max : (xs ys : List A) → levenshtein same xs ys ≤ max (length xs) (length ys)
+  unfolding levenshtein
+  lev-le-max [] ys = omega
+  lev-le-max (x ∷ xs) [] = omega
+  lev-le-max (x ∷ xs) (y ∷ ys) = omega (lev-le-max xs ys, cost_le x y)

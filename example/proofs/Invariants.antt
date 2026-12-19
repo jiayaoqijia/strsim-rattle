@@ -1,0 +1,24 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.example.crate.given use closest-given
+from Rattle.strsim.specs use characters, levenshtein
+from native.Bool use eqb
+from native.List use get_elem?, length
+from std.List use List
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub closest {𝓁} : closest-given {𝓁, _}
+closest = record {
+  loop-i = λ now.
+      let distance = λ (name : List ℕ). levenshtein eqb (characters now.word.now) (characters name) in
+      (now.i ≤ length now.names.now)
+      × ((name : _) × get_elem? now.names.now now.best ≡ some name × (now.least ≡ distance name.now))
+      × ((j : ℕ) (other : _) → j < now.i → get_elem? now.names.now j ≡ some other → now.least ≤ distance other.now);
+  loop-i-measure = λ now. length now.names - now.i;
+}

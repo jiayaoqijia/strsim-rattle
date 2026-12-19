@@ -1,0 +1,562 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Examples
+pub mod Partners
+pub mod Tables
+pub mod Texts
+
+from Prim.Native.Nat use min, suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.alloc.specs.Lemmas.Collecting use with_iterators
+from Rattle.strsim.crate.needs use
+    generic_hamming-loop-i-preserved-goal, hamming-overflow_add-count-goal, hamming-places-preserved-goal,
+    rows-damerau_levenshtein-returns-goal, rows-damerau_levenshtein-rows-init-goal,
+    rows-first_row-fill-preserved-goal, rows-first_row-returns-goal, rows-levenshtein-returns-goal,
+    rows-levenshtein-rows-init-goal, rows-next_damerau-columns-init-goal, rows-next_damerau-columns-preserved-goal,
+    rows-next_damerau-overflow_add-left-2-goal, rows-next_damerau-overflow_add-left-3-goal,
+    rows-next_damerau-overflow_add-left-else-eq-goal, rows-next_damerau-overflow_add-left-then-k-i-2-goal,
+    rows-next_damerau-overflow_add-left-then-k-i-goal, rows-next_damerau-overflow_add-left-then-partner-j-2-goal,
+    rows-next_damerau-overflow_add-left-then-partner-j-goal, rows-next_damerau-overflow_sub-left-goal,
+    rows-next_damerau-overflow_sub-left-then-k-i-goal, rows-next_damerau-returns-clause-new-goal,
+    rows-next_damerau-returns-clause-partners-goal, rows-next_damerau-returns-goal,
+    rows-next_levenshtein-columns-init-goal, rows-next_levenshtein-columns-preserved-goal,
+    rows-next_levenshtein-overflow_add-both-goal, rows-next_levenshtein-overflow_add-left-2-goal,
+    rows-next_levenshtein-overflow_add-left-3-goal, rows-next_levenshtein-returns-clause-new-goal,
+    rows-next_levenshtein-returns-goal, rows-next_osa-columns-init-goal, rows-next_osa-columns-preserved-goal,
+    rows-next_osa-overflow_add-both-goal, rows-next_osa-overflow_add-left-2-goal,
+    rows-next_osa-overflow_add-left-then-eq-goal, rows-next_osa-returns-clause-new-goal, rows-next_osa-returns-goal,
+    rows-osa-returns-goal, rows-osa-rows-init-goal
+from Rattle.strsim.crate.proofs.Partners use
+    Column, Renewed, all_zero, before-small, before_here, cell-hit, cell-miss, cell-near, cell-near', cell-neither,
+    cell-small, cell-start, column-hit, column-le, column-miss, column-start, partner_here, partners-start,
+    renewed-end, renewed-hit, renewed-miss, renewed-start, row-start
+from Rattle.strsim.crate.proofs.Tables use
+    counted_row, hamming-step, lev-small, lev-start, lev-step, mixed-end, mixed-next, mixed-start, one_pushed,
+    osa-of_nil, osa-small, osa-start, osa-step, osa-swap_here, some_is
+from Rattle.strsim.crate.proofs.Texts use not_longer, taken
+from Rattle.strsim.specs.Distances use cost, differing, levenshtein, osa
+from Rattle.strsim.specs.Lemmas.Endings use least_inserted
+from Rattle.strsim.specs.Lemmas.Levenshtein use lev-of_nil
+from Rattle.strsim.specs.Rows use Cell
+from Rattle.strsim.specs.Scripts use Anything
+from native.Bool use eqb
+from native.List use get_elem?, length, length-append, replicate, take, take_of_length-le
+from std.Bool use false, true
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, ap₂, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_iterators)
+
+apart : true ≡ false → ⊥
+apart it = cc
+
+-- ---- The number of places that differ
+
+pub generic_hamming-loop-i-preserved {𝓁} : generic_hamming-loop-i-preserved-goal {𝓁}
+generic_hamming-loop-i-preserved generics known =
+    let step = hamming-step generics.T-PartialEq.eq known.args.a.now known.args.b.now known.loop-i.i
+      known.element-a.is known.element-b.is in
+    grind (step)
+
+pub hamming-overflow_add-count {𝓁} : hamming-overflow_add-count-goal {𝓁}
+hamming-overflow_add-count known =
+    let (is_text, _, _, bound, _) = known.places.invariant in
+    let (_, one, _) = taken known.in-Some.field-0 known.next.ensures.value.lower known.in-Some.is is_text in
+    let less = not_longer known.args.a.now known.chars-left.ensures.is_utf8 in
+    let sum : known.places.count + 1 < 2 ^ 64 =
+      omega only (ap length one, bound, less, known.ranges, known.wide_words.address_space) in
+    grind only (sum, known.wide_words.address_space)
+
+pub hamming-places-preserved {𝓁} : hamming-places-preserved-goal {𝓁}
+hamming-places-preserved known =
+    let (is_text, is_text', lengths, bound, total) = known.places.invariant in
+    let (after, one, _) = taken known.in-Some.field-0 known.next.ensures.value.lower known.in-Some.is is_text in
+    let (after', one', _) =
+      taken known.in-Some-2.field-0 known.next-2.ensures.value.lower known.in-Some-2.is is_text' in
+    let sum : known.count.result ≡ known.places.count + cost eqb known.in-Some.field-0 known.in-Some-2.field-0 =
+      grind only (known.count.is) in
+    let low : known.count.result ≤ known.places.count + 1 = grind only (known.count.is) in
+    let step = ap₂ (differing eqb) one one' in
+    (after, after', omega only (ap length one, ap length one', lengths),
+      omega only (ap length one, bound, low),
+      omega only (step, total, sum))
+
+-- ---- The first row
+
+pub rows-first_row-fill-preserved {𝓁} : rows-first_row-fill-preserved-goal {𝓁}
+rows-first_row-fill-preserved generics known =
+    let pushed = known.push.ensures.value in
+    let row = known.fill.row in
+    let next : known.len-4.result + 1 ≡ suc (length row) = omega only (known.len-4.ensures.value) in
+    rw pushed
+      (omega only (length-append row [ known.len-4.result + 1 ], known.fill-test.is, known.len-2.ensures.value,
+          known.len-3.ensures.value),
+        one_pushed suc row (known.len-4.result + 1) known.fill.invariant.1 next)
+
+pub rows-first_row-returns {𝓁} : rows-first_row-returns-goal {𝓁}
+rows-first_row-returns generics known =
+    counted_row known.args.b.now known.fill.row known.fill.invariant.0
+      (omega only (known.fill-test.is, known.len-2.ensures.value, known.len-3.ensures.value)) known.fill.invariant.1
+
+-- ---- One row of the Levenshtein distance
+
+pub rows-next_levenshtein-columns-init {𝓁} : rows-next_levenshtein-columns-init-goal {𝓁}
+rows-next_levenshtein-columns-init generics known =
+    let distance = levenshtein generics.T-PartialEq.eq in
+    let xs = known.args.a.now in
+    let i = known.args.i in
+    (omega, lev-start generics.T-PartialEq.eq xs i (omega only (known.requires.unnamed-1)),
+      known.left.is ∙ lev-start generics.T-PartialEq.eq xs (i + 1) (omega only (known.requires.unnamed-1)),
+      mixed-start (λ ys n. n ≡ distance (take i xs) ys) (λ ys n. n ≡ distance (take (i + 1) xs) ys) known.args.b.now
+        known.args.row.old known.requires.old)
+
+pub rows-next_levenshtein-overflow_add-both {𝓁} : rows-next_levenshtein-overflow_add-both-goal {𝓁}
+rows-next_levenshtein-overflow_add-both generics known =
+    let same = generics.T-PartialEq.eq in
+    let less = lev-small same known.args.a.now known.args.b.now known.args.i known.columns.j known.columns.corner
+      known.columns.invariant.1 in
+    let bound : known.columns.corner + 1 < 2 ^ 64 = omega only (less, known.requires.small) in
+    grind only (bound, known.wide_words.address_space)
+
+pub rows-next_levenshtein-overflow_add-left-2 {𝓁} : rows-next_levenshtein-overflow_add-left-2-goal {𝓁}
+rows-next_levenshtein-overflow_add-left-2 generics known =
+    let same = generics.T-PartialEq.eq in
+    let (_, _, _, row) = known.columns.invariant in
+    let above = row.2 known.columns.j known.element-row.value known.element-row.is omega in
+    omega only (known.requires.small, known.wide_words.address_space,
+      lev-small same known.args.a.now known.args.b.now known.args.i (suc known.columns.j) known.element-row.value above)
+
+pub rows-next_levenshtein-overflow_add-left-3 {𝓁} : rows-next_levenshtein-overflow_add-left-3-goal {𝓁}
+rows-next_levenshtein-overflow_add-left-3 generics known =
+    let same = generics.T-PartialEq.eq in
+    omega only (known.requires.small, known.wide_words.address_space,
+      lev-small same known.args.a.now known.args.b.now (known.args.i + 1) known.columns.j known.columns.left
+        known.columns.invariant.2)
+
+pub rows-next_levenshtein-columns-preserved {𝓁} : rows-next_levenshtein-columns-preserved-goal {𝓁}
+rows-next_levenshtein-columns-preserved generics known =
+    let same = generics.T-PartialEq.eq in
+    let xs = known.args.a.now in
+    let ys = known.args.b.now in
+    let i = known.args.i in
+    let j = known.columns.j in
+    let (inside, is_corner, is_left, row) = known.columns.invariant in
+    let in_b : j < length ys = omega only (known.columns-test.is, known.len.ensures.value) in
+    let above = row.2 j known.element-row.value known.element-row.is omega in
+    let sum : known.both.result ≡ known.columns.corner + cost same known.element-a.value known.element-b.value =
+      grind only (known.both.is, known.eq.ensures.value) in
+    let new : known.min-left.result ≡ levenshtein same (take (i + 1) xs) (take (suc j) ys) =
+      omega only (known.min-left.ensures.value, known.min.ensures.value, sum,
+        lev-step same xs ys i j known.columns.corner known.columns.left known.element-row.value
+          known.element-a.is known.element-b.is is_corner is_left above) in
+    let next : suc j ≡ known.j.result = omega only (known.j.is) in
+    (omega only (known.j.is, in_b),
+      above ∙ ap (λ n. levenshtein same (take i xs) (take n ys)) next,
+      new ∙ ap (λ n. levenshtein same (take (i + 1) xs) (take n ys)) next,
+      rw known.j.is (mixed-next (λ zs n. n ≡ levenshtein same (take i xs) zs)
+        (λ zs n. n ≡ levenshtein same (take (i + 1) xs) zs) ys j known.columns.row known.min-left.result row in_b new))
+
+pub rows-next_levenshtein-returns {𝓁} : rows-next_levenshtein-returns-goal {𝓁}
+rows-next_levenshtein-returns generics known =
+    let same = generics.T-PartialEq.eq in
+    let (_, _, is_left, _) = known.columns.invariant in
+    is_left ∙ ap (levenshtein same (take (known.args.i + 1) known.args.a.now))
+      (take_of_length-le known.args.b.now (omega only (known.columns-test.is, known.len.ensures.value)))
+
+pub rows-next_levenshtein-returns-clause-new {𝓁} : rows-next_levenshtein-returns-clause-new-goal {𝓁}
+rows-next_levenshtein-returns-clause-new generics known =
+    let distance = levenshtein generics.T-PartialEq.eq in
+    let xs = known.args.a.now in
+    let i = known.args.i in
+    rw known.end-row (mixed-end (λ ys n. n ≡ distance (take i xs) ys) (λ ys n. n ≡ distance (take (i + 1) xs) ys)
+      known.args.b.now known.columns.j known.columns.row known.columns.invariant.3
+      (omega only (known.columns-test.is, known.len.ensures.value)))
+
+pub rows-levenshtein-rows-init {𝓁} : rows-levenshtein-rows-init-goal {𝓁}
+rows-levenshtein-rows-init generics known =
+    let same = generics.T-PartialEq.eq in
+    let row = known.first_row-row.ensures.value in
+    (omega, known.len-result.ensures.value ∙ sym (lev-of_nil same known.args.b.now),
+      (row.0, λ j n is. row.1 j n is ∙ sym (lev-of_nil same (take (suc j) known.args.b.now))))
+
+pub rows-levenshtein-returns {𝓁} : rows-levenshtein-returns-goal {𝓁}
+rows-levenshtein-returns generics known =
+    known.rows.invariant.1
+    ∙ ap (λ it. levenshtein generics.T-PartialEq.eq it known.args.b.now)
+        (take_of_length-le known.args.a.now (omega only (known.rows-test.is, known.len.ensures.value)))
+
+-- ---- One row of the distance with swaps of neighbours
+
+pub rows-next_osa-columns-init {𝓁} : rows-next_osa-columns-init-goal {𝓁}
+rows-next_osa-columns-init generics known =
+    let same = generics.T-PartialEq.eq in
+    let xs = known.args.a.now in
+    let i = known.args.i in
+    let inside = known.requires.unnamed-1 in
+    let start = osa-start same xs (i - 1) (omega only inside) in
+    let far = known.saturating_sub-far.ensures.value in
+    (omega, osa-start same xs i (omega only inside), known.left.is ∙ osa-start same xs (i + 1) (omega only inside),
+      far ∙ start, far ∙ start,
+      mixed-start (λ ys n. n ≡ osa same (take (i - 1) xs) ys) (λ ys n. n ≡ osa same (take (i + 1) xs) ys)
+        known.args.b.now
+        known.args.row.old known.requires.old)
+
+pub rows-next_osa-overflow_add-both {𝓁} : rows-next_osa-overflow_add-both-goal {𝓁}
+rows-next_osa-overflow_add-both generics known =
+    let same = generics.T-PartialEq.eq in
+    let less = osa-small same known.args.a.now known.args.b.now known.args.i known.columns.j known.columns.corner
+      known.columns.invariant.1 in
+    let bound : known.columns.corner + 1 < 2 ^ 64 = omega only (less, known.requires.small) in
+    grind only (bound, known.wide_words.address_space)
+
+pub rows-next_osa-overflow_add-left-2 {𝓁} : rows-next_osa-overflow_add-left-2-goal {𝓁}
+rows-next_osa-overflow_add-left-2 generics known =
+    let same = generics.T-PartialEq.eq in
+    omega only (known.requires.small, known.wide_words.address_space, known.min.ensures.value,
+      osa-small same known.args.a.now known.args.b.now (known.args.i + 1) known.columns.j known.columns.left
+        known.columns.invariant.2)
+
+pub rows-next_osa-overflow_add-left-then-eq {𝓁} : rows-next_osa-overflow_add-left-then-eq-goal {𝓁}
+rows-next_osa-overflow_add-left-then-eq generics known =
+    let same = generics.T-PartialEq.eq in
+    omega only (known.requires.small, known.wide_words.address_space,
+      osa-small same known.args.a.now known.args.b.now (known.args.i - 1) (known.columns.j - 1) known.columns.farther
+        known.columns.invariant.4)
+
+pub rows-next_osa-columns-preserved {𝓁} : rows-next_osa-columns-preserved-goal {𝓁}
+rows-next_osa-columns-preserved generics known =
+    let same = generics.T-PartialEq.eq in
+    let xs = known.args.a.now in
+    let ys = known.args.b.now in
+    let i = known.args.i in
+    let j = known.columns.j in
+    let (inside, is_corner, is_left, is_far, is_farther, row) = known.columns.invariant in
+    let in_b : j < length ys = omega only (known.columns-test.is, known.len.ensures.value) in
+    let above = known.requires.last.1 j known.element-last.value known.element-last.is in
+    let sum : known.both.result ≡ known.columns.corner + cost same known.element-a.value known.element-b.value =
+      grind only (known.both.is, known.eq.ensures.value) in
+    let new : known.after-if-i-gt0.left ≡ osa same (take (i + 1) xs) (take (suc j) ys) =
+      elim known.after-if-i-gt0.branch [
+        inl way ↦
+          omega only (way.left-is, way.min-left-then-eq.ensures.value, known.min-left.ensures.value,
+            known.min.ensures.value, sum,
+            osa-swap_here same xs ys i j known.columns.corner known.columns.left known.element-last.value
+              known.columns.farther way.if-i-gt0.is way.if-j-gt0.is way.element-a-2.is known.element-a.is
+              way.element-b-2.is known.element-b.is (sym way.eq-then-eq.ensures.value ∙ way.if-eq-then-eq.is)
+              (sym way.eq-then-j-gt0.ensures.value ∙ way.if-eq.is) is_corner is_left above is_farther)
+      | inr way ↦
+          omega only (way.left-is, known.min-left.ensures.value, known.min.ensures.value, sum,
+            osa-step same xs ys i j known.columns.corner known.columns.left known.element-last.value
+              known.element-a.is known.element-b.is is_corner is_left above
+              (λ i' j' x' y' is_i is_j at_x' at_y' one other.
+                let i_is : i - 1 ≡ i' = omega only is_i in
+                let j_is : j - 1 ≡ j' = omega only is_j in
+                elim way.not-then-i-gt0.branch [
+                  inl none ↦ omega only (none.if-i-gt0.is, is_i)
+                | inr (inl none) ↦ omega only (none.if-j-gt0.is, is_j)
+                | inr (inr (inl no')) ↦
+                    let b_is : no'.element-b-2.value ≡ y' =
+                      some_is (sym no'.element-b-2.is ∙ ap (get_elem? ys) j_is ∙ at_y') in
+                    absurd (apart (sym other ∙ ap (same known.element-a.value) (sym b_is)
+                      ∙ sym no'.eq-then-j-gt0.ensures.value ∙ no'.if-eq.is))
+                | inr (inr (inr no')) ↦
+                    let a_is : no'.element-a-2.value ≡ x' =
+                      some_is (sym no'.element-a-2.is ∙ ap (get_elem? xs) i_is ∙ at_x') in
+                    absurd (apart (sym one ∙ ap (λ it. same it known.element-b.value) (sym a_is)
+                      ∙ sym no'.eq-then-eq.ensures.value ∙ no'.if-eq-then-eq.is))
+                ]))
+      ] in
+    let next : suc j ≡ known.j.result = omega only (known.j.is) in
+    let old = row.2 j known.element-row.value known.element-row.is omega in
+    let back : j ≡ known.j.result - 1 = omega only (known.j.is) in
+    (omega only (known.j.is, in_b),
+      above ∙ ap (λ n. osa same (take i xs) (take n ys)) next,
+      new ∙ ap (λ n. osa same (take (i + 1) xs) (take n ys)) next,
+      old ∙ ap (λ n. osa same (take (i - 1) xs) (take n ys)) next,
+      is_far ∙ ap (λ n. osa same (take (i - 1) xs) (take n ys)) back,
+      rw known.j.is (mixed-next (λ zs n. n ≡ osa same (take (i - 1) xs) zs)
+        (λ zs n. n ≡ osa same (take (i + 1) xs) zs) ys j known.columns.row known.after-if-i-gt0.left row in_b new))
+
+pub rows-next_osa-returns {𝓁} : rows-next_osa-returns-goal {𝓁}
+rows-next_osa-returns generics known =
+    known.columns.invariant.2
+    ∙ ap (osa generics.T-PartialEq.eq (take (known.args.i + 1) known.args.a.now))
+        (take_of_length-le known.args.b.now (omega only (known.columns-test.is, known.len.ensures.value)))
+
+pub rows-next_osa-returns-clause-new {𝓁} : rows-next_osa-returns-clause-new-goal {𝓁}
+rows-next_osa-returns-clause-new generics known =
+    let distance = osa generics.T-PartialEq.eq in
+    let xs = known.args.a.now in
+    let i = known.args.i in
+    rw known.end-row (mixed-end (λ ys n. n ≡ distance (take (i - 1) xs) ys) (λ ys n. n ≡ distance (take (i + 1) xs) ys)
+      known.args.b.now known.columns.j known.columns.row known.columns.invariant.5
+      (omega only (known.columns-test.is, known.len.ensures.value)))
+
+pub rows-osa-rows-init {𝓁} : rows-osa-rows-init-goal {𝓁}
+rows-osa-rows-init generics known =
+    let same = generics.T-PartialEq.eq in
+    let last = known.first_row-last.ensures.value in
+    let row = known.first_row-row.ensures.value in
+    let start = λ (j : ℕ). sym (osa-of_nil same (take (suc j) known.args.b.now)) in
+    (omega, known.len-result.ensures.value ∙ sym (osa-of_nil same known.args.b.now),
+      (last.0, λ j n is. last.1 j n is ∙ start j), (row.0, λ j n is. row.1 j n is ∙ start j))
+
+pub rows-osa-returns {𝓁} : rows-osa-returns-goal {𝓁}
+rows-osa-returns generics known =
+    known.rows.invariant.1
+    ∙ ap (λ it. osa generics.T-PartialEq.eq it known.args.b.now)
+        (take_of_length-le known.args.a.now (omega only (known.rows-test.is, known.len.ensures.value)))
+
+-- ---- One row of the distance with swaps of any two elements
+
+pub rows-next_damerau-columns-init {𝓁} : rows-next_damerau-columns-init-goal {𝓁}
+rows-next_damerau-columns-init generics known =
+    let same = generics.T-PartialEq.eq in
+    let xs = known.args.a.now in
+    let ys = known.args.b.now in
+    let i = known.args.i in
+    let inside = known.requires.unnamed-1 in
+    (omega, cell-start same xs i (omega only inside),
+      subst (Cell same (take (i + 1) xs) []) (sym known.left.is) (cell-start same xs (i + 1) (omega only inside)),
+      subst (Cell same (take (i - 1) xs) []) (sym known.saturating_sub-far.ensures.value)
+        (cell-start same xs (i - 1) (omega only inside)),
+      cell-start same xs i (omega only inside),
+      λ x _. column-start same x (take (i - 1) xs) ys 0,
+      mixed-start (Cell same (take (i - 1) xs)) (Cell same (take (i + 1) xs)) ys known.args.row.old known.requires.old,
+      renewed-start same (take i xs) (take (i + 1) xs) ys known.args.partners.old known.args.before.old
+        known.requires.partners)
+
+pub rows-next_damerau-overflow_add-left-2 {𝓁} : rows-next_damerau-overflow_add-left-2-goal {𝓁}
+rows-next_damerau-overflow_add-left-2 generics known =
+    omega only (known.requires.small, known.wide_words.address_space,
+      cell-small generics.T-PartialEq.eq known.args.a.now known.args.b.now (known.args.i + 1) known.columns.j
+        known.columns.invariant.2)
+
+pub rows-next_damerau-overflow_add-left-3 {𝓁} : rows-next_damerau-overflow_add-left-3-goal {𝓁}
+rows-next_damerau-overflow_add-left-3 generics known =
+    omega only (known.requires.small, known.wide_words.address_space,
+      cell-small generics.T-PartialEq.eq known.args.a.now known.args.b.now known.args.i (suc known.columns.j)
+        (known.requires.last.1 known.columns.j known.element-last.value known.element-last.is))
+
+pub rows-next_damerau-overflow_add-left-else-eq {𝓁} : rows-next_damerau-overflow_add-left-else-eq-goal {𝓁}
+rows-next_damerau-overflow_add-left-else-eq generics known =
+    omega only (known.requires.small, known.wide_words.address_space,
+      cell-small generics.T-PartialEq.eq known.args.a.now known.args.b.now known.args.i known.columns.j
+        known.columns.invariant.1)
+
+pub rows-next_damerau-overflow_sub-left {𝓁} : rows-next_damerau-overflow_sub-left-goal {𝓁}
+rows-next_damerau-overflow_sub-left generics known =
+    (partner_here generics.T-PartialEq.eq known.args.a.now known.args.b.now known.args.i known.columns.j
+      known.requires.unnamed-1 known.element-b.is known.columns.partners known.columns.before
+          known.element-partners.value
+      known.columns.invariant.7 known.element-partners.is).1
+
+pub rows-next_damerau-overflow_sub-left-then-k-i {𝓁} : rows-next_damerau-overflow_sub-left-then-k-i-goal {𝓁}
+rows-next_damerau-overflow_sub-left-then-k-i generics known =
+    column-le generics.T-PartialEq.eq (take (known.args.i - 1) known.args.a.now) known.args.b.now known.columns.j
+      known.columns.partner known.columns.rest (known.columns.invariant.5 known.element-a.value known.element-a.is)
+
+pub rows-next_damerau-overflow_add-left-then-partner-j-2 {𝓁} :
+    rows-next_damerau-overflow_add-left-then-partner-j-2-goal {𝓁}
+rows-next_damerau-overflow_add-left-then-partner-j-2 generics known =
+    let same = generics.T-PartialEq.eq in
+    let k = known.element-partners.value in
+    let is = before_here same known.args.a.now known.args.b.now known.args.i known.columns.j known.requires.unnamed-1
+      known.element-b.is known.columns.partners known.columns.before k known.element-before.value
+          known.columns.invariant.7
+      known.element-partners.is known.element-before.is (k - 1) (omega only (known.if-k-gt0.is)) in
+    omega only (known.requires.small, known.wide_words.address_space, known.requires.unnamed-1, known.if-k-gt0.is,
+      before-small same known.args.a.now known.args.b.now known.args.i known.columns.j known.requires.unnamed-1
+        known.element-b.is (k - 1) known.element-before.value is)
+
+pub rows-next_damerau-overflow_add-left-then-partner-j {𝓁} : rows-next_damerau-overflow_add-left-then-partner-j-goal {𝓁}
+rows-next_damerau-overflow_add-left-then-partner-j generics known =
+    let same = generics.T-PartialEq.eq in
+    let k = known.element-partners.value in
+    let is = before_here same known.args.a.now known.args.b.now known.args.i known.columns.j known.requires.unnamed-1
+      known.element-b.is known.columns.partners known.columns.before k known.element-before.value
+          known.columns.invariant.7
+      known.element-partners.is known.element-before.is (k - 1) (omega only (known.if-k-gt0.is)) in
+    omega only (known.requires.small, known.wide_words.address_space, known.requires.unnamed-1,
+      before-small same known.args.a.now known.args.b.now known.args.i known.columns.j known.requires.unnamed-1
+        known.element-b.is (k - 1) known.element-before.value is)
+
+pub rows-next_damerau-overflow_add-left-then-k-i-2 {𝓁} : rows-next_damerau-overflow_add-left-then-k-i-2-goal {𝓁}
+rows-next_damerau-overflow_add-left-then-k-i-2 generics known =
+    let same = generics.T-PartialEq.eq in
+    let l = known.columns.partner in
+    let is = (known.columns.invariant.5 known.element-a.value known.element-a.is).1 (l - 1)
+      (omega only (known.if-partner-gt0.is)) in
+    omega only (known.requires.small, known.wide_words.address_space, known.columns-test.is, known.len.ensures.value,
+      known.if-partner-gt0.is,
+      cell-small same known.args.a.now known.args.b.now (known.args.i - 1) (l - 1) is)
+
+pub rows-next_damerau-overflow_add-left-then-k-i {𝓁} : rows-next_damerau-overflow_add-left-then-k-i-goal {𝓁}
+rows-next_damerau-overflow_add-left-then-k-i generics known =
+    let same = generics.T-PartialEq.eq in
+    let l = known.columns.partner in
+    let is = (known.columns.invariant.5 known.element-a.value known.element-a.is).1 (l - 1)
+      (omega only (known.if-partner-gt0.is)) in
+    omega only (known.requires.small, known.wide_words.address_space, known.columns-test.is, known.len.ensures.value,
+      cell-small same known.args.a.now known.args.b.now (known.args.i - 1) (l - 1) is)
+
+pub rows-next_damerau-columns-preserved {𝓁} : rows-next_damerau-columns-preserved-goal {𝓁}
+rows-next_damerau-columns-preserved generics known =
+    let same = generics.T-PartialEq.eq in
+    let xs = known.args.a.now in
+    let ys = known.args.b.now in
+    let i = known.args.i in
+    let j = known.columns.j in
+    let x = known.element-a.value in
+    let y = known.element-b.value in
+    let at_x = known.element-a.is in
+    let at_y = known.element-b.is in
+    let older = take (i - 1) xs in
+    let before = take i xs in
+    let after = take (i + 1) xs in
+    let (inside, is_corner, is_left, is_far, is_beside, column, row, renewed) = known.columns.invariant in
+    let in_a = known.requires.unnamed-1 in
+    let in_b : j < length ys = omega only (known.columns-test.is, known.len.ensures.value) in
+    let above = known.element-last.value in
+    let corner = known.columns.corner in
+    let left = known.columns.left in
+    let is_above = known.requires.last.1 j above known.element-last.is in
+    let next : suc j ≡ known.j.result = omega only (known.j.is) in
+    let back : j ≡ known.j.result - 1 = omega only (known.j.is) in
+    let new : Cell same after (take (suc j) ys) known.if-eq.left =
+      elim known.if-eq.branch [
+        inl way ↦
+          subst (Cell same after (take (suc j) ys))
+            (omega only (way.left-is, way.min-left-then-eq.ensures.value, known.min-left.ensures.value))
+            (cell-hit same xs ys i j at_x at_y corner left above is_corner is_left is_above
+              (sym known.eq.ensures.value ∙ way.if-eq.is))
+      | inr way ↦
+          let differ = sym known.eq.ensures.value ∙ way.if-eq.is in
+          let k = way.element-partners.value in
+          let partner = partner_here same xs ys i j in_a at_y known.columns.partners known.columns.before k renewed
+            way.element-partners.is in
+          let columns_partner = column x at_x in
+          let least = λ (n : ℕ) (it : Cell same after (take (suc j) ys) n) (is : n ≡ known.if-eq.left).
+            subst (Cell same after (take (suc j) ys)) is it in
+          elim way.after-if-k-gt0.branch [
+            inl both ↦
+              elim both.if-partner-j.branch [
+                inl near ↦
+                  least _ (cell-near same xs ys i j at_x at_y corner left above is_corner is_left is_above k
+                      near.element-before.value differ partner.0 both.if-k-gt0.is
+                      (omega only (both.if-partner-gt0.is, near.if-partner-j.is))
+                      (sym columns_partner.0 ∙ near.if-partner-j.is)
+                      (before_here same xs ys i j in_a at_y known.columns.partners known.columns.before k
+                        near.element-before.value renewed way.element-partners.is near.element-before.is))
+                    (omega only (way.left-is, both.left-is, near.left-is, near.min-left-then-partner-j.ensures.value,
+                      way.min-left-else-eq.ensures.value, known.min-left.ensures.value))
+              | inr distant ↦
+                  elim distant.if-k-i.branch [
+                    inl near ↦
+                      least _ (cell-near' same xs ys i j at_x at_y corner left above is_corner is_left is_above
+                          known.columns.partner known.columns.rest differ (partner.0 ∙ near.if-k-i.is)
+                          (omega only (both.if-k-gt0.is, near.if-k-i.is)) (sym columns_partner.0)
+                          both.if-partner-gt0.is columns_partner.1)
+                        (omega only (way.left-is, both.left-is, distant.left-is, near.left-is,
+                          near.min-left-then-k-i.ensures.value, way.min-left-else-eq.ensures.value,
+                          known.min-left.ensures.value))
+                  | inr far ↦
+                      least _ (cell-neither same xs ys i j at_x at_y corner left above is_corner is_left is_above k
+                          known.columns.partner differ partner.0 (sym columns_partner.0) both.if-k-gt0.is
+                          both.if-partner-gt0.is far.if-k-i.is distant.if-partner-j.is)
+                        (omega only (way.left-is, both.left-is, distant.left-is, far.left-is,
+                          way.min-left-else-eq.ensures.value, known.min-left.ensures.value))
+                  ]
+              ]
+          | inr missing ↦
+              least _ (cell-miss same xs ys i j at_x at_y corner left above is_corner is_left is_above differ
+                  (elim missing.not-then-k-gt0.branch [
+                    inl none ↦ inl (omega only (partner.0, none.if-k-gt0.is))
+                  | inr none ↦ inr (omega only (columns_partner.0, none.if-partner-gt0.is))
+                  ]))
+                (omega only (way.left-is, missing.left-is, way.min-left-else-eq.ensures.value,
+                  known.min-left.ensures.value))
+          ]
+      ] in
+    let tables : Renewed same before after ys (j + 1) known.if-eq.partners known.if-eq.before =
+      elim known.if-eq.branch [
+        inl way ↦ rw (way.partners-is, way.before-is)
+          (renewed-hit same xs ys i j at_x at_y known.columns.partners known.columns.before known.columns.beside
+            (sym known.eq.ensures.value ∙ way.if-eq.is) is_beside renewed)
+      | inr way ↦ rw (way.partners-is, way.before-is)
+          (renewed-miss same xs ys i j at_x at_y known.columns.partners known.columns.before
+            (sym known.eq.ensures.value ∙ way.if-eq.is) renewed)
+      ] in
+    let place : Column same x older ys (j + 1) known.if-eq.partner known.if-eq.rest =
+      elim known.if-eq.branch [
+        inl way ↦ rw (way.partner-is, way.partner.is, way.rest-is)
+          (column-hit same xs ys i j at_x at_y older known.columns.far
+            (sym known.eq.ensures.value ∙ way.if-eq.is) is_far)
+      | inr way ↦ rw (way.partner-is, way.rest-is)
+          (column-miss same xs ys i j at_x at_y older known.columns.partner known.columns.rest
+            (sym known.eq.ensures.value ∙ way.if-eq.is) (column x at_x))
+      ] in
+    (omega only (known.j.is, in_b),
+      subst (λ n. Cell same before (take n ys) above) next is_above,
+      subst (λ n. Cell same after (take n ys) known.if-eq.left) next new,
+      subst (λ n. Cell same older (take n ys) known.element-row.value) next
+        (row.2 j known.element-row.value known.element-row.is omega),
+      subst (λ n. Cell same before (take n ys) corner) back is_corner,
+      (λ z at_z. rw known.j.is
+        (subst (λ it. Column same it older ys (j + 1) known.if-eq.partner known.if-eq.rest)
+          (some_is (sym at_x ∙ at_z)) place)),
+      rw known.j.is
+        (mixed-next (Cell same older) (Cell same after) ys j known.columns.row known.if-eq.left row in_b new),
+      rw known.j.is tables)
+
+pub rows-next_damerau-returns {𝓁} : rows-next_damerau-returns-goal {𝓁}
+rows-next_damerau-returns generics known =
+    subst (λ ys. Cell generics.T-PartialEq.eq (take (known.args.i + 1) known.args.a.now) ys known.columns.left)
+      (take_of_length-le known.args.b.now (omega only (known.columns-test.is, known.len.ensures.value)))
+      known.columns.invariant.2
+
+pub rows-next_damerau-returns-clause-new {𝓁} : rows-next_damerau-returns-clause-new-goal {𝓁}
+rows-next_damerau-returns-clause-new generics known =
+    let same = generics.T-PartialEq.eq in
+    let xs = known.args.a.now in
+    let i = known.args.i in
+    rw known.end-row (mixed-end (Cell same (take (i - 1) xs)) (Cell same (take (i + 1) xs))
+      known.args.b.now known.columns.j known.columns.row known.columns.invariant.6
+      (omega only (known.columns-test.is, known.len.ensures.value)))
+
+pub rows-next_damerau-returns-clause-partners {𝓁} : rows-next_damerau-returns-clause-partners-goal {𝓁}
+rows-next_damerau-returns-clause-partners generics known =
+    let same = generics.T-PartialEq.eq in
+    let xs = known.args.a.now in
+    let i = known.args.i in
+    rw (known.end-partners, known.end-before)
+      (renewed-end same (take i xs) (take (i + 1) xs) known.args.b.now known.columns.j
+      known.columns.partners known.columns.before (omega only (known.columns-test.is, known.len.ensures.value))
+      known.columns.invariant.7)
+
+pub rows-damerau_levenshtein-rows-init {𝓁} : rows-damerau_levenshtein-rows-init-goal {𝓁}
+rows-damerau_levenshtein-rows-init generics known =
+    let same = generics.T-PartialEq.eq in
+    let ys = known.args.b.now in
+    let count = known.vec!from_zero-partners.ensures in
+    let count' = known.vec!from_zero-before.ensures in
+    let sizes : known.vec!from_zero-before.result ≡ known.vec!from_zero-partners.result =
+      count'.elements ∙ ap (λ n. replicate n 0) (known.vec!len-2.ensures.value ∙ sym known.vec!len.ensures.value)
+        ∙ sym count.elements in
+    (omega, subst (Cell same [] ys) (sym known.len-result.ensures.value) (least_inserted same Anything ys),
+      row-start same ys known.first_row-last.result known.first_row-last.ensures.value,
+      row-start same ys known.first_row-row.result known.first_row-row.ensures.value,
+      rw sizes (partners-start same ys known.vec!from_zero-partners.result
+        (count.len ∙ known.vec!len.ensures.value)
+        (λ j n is. all_zero known.vec!len.result j n (ap (λ it. get_elem? it j) (sym count.elements) ∙ is))))
+
+pub rows-damerau_levenshtein-returns {𝓁} : rows-damerau_levenshtein-returns-goal {𝓁}
+rows-damerau_levenshtein-returns generics known =
+    subst (λ xs. Cell generics.T-PartialEq.eq xs known.args.b.now known.rows.result)
+      (take_of_length-le known.args.a.now (omega only (known.rows-test.is, known.len.ensures.value)))
+      known.rows.invariant.1

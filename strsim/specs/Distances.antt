@@ -1,0 +1,40 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The distances between two lists, as a textbook has them.
+
+from Prim.Native.Nat use min, suc, ℕ, ◌+◌
+from native.List use length
+from std.Bool use Bool, cond, ◌&&◌
+from std.List use List, [], ◌∷◌
+
+mod _ {A : Type 0} (same : A → A → Bool) where
+  -- 1 for two elements that differ
+  abbrev pub cost : A → A → ℕ
+  cost x y = cond (same x y) 0 1
+
+  -- The number of places where two lists of one length differ
+  abbrev pub differing : List A → List A → ℕ
+  differing [] _ = 0
+  differing (x ∷ xs) [] = 0
+  differing (x ∷ xs) (y ∷ ys) = cost x y + differing xs ys
+
+  -- The Levenshtein distance. The first elements meet each other, or one of them is deleted or inserted.
+  unfoldable pub levenshtein : List A → List A → ℕ
+  levenshtein [] ys = length ys
+  levenshtein (x ∷ xs) [] = suc (length xs)
+  levenshtein (x ∷ xs) (y ∷ ys) =
+      min (cost x y + levenshtein xs ys) (min (1 + levenshtein xs (y ∷ ys)) (1 + levenshtein (x ∷ xs) ys))
+
+  -- The same, but the first two elements may also swap places. Nothing else happens to the two then.
+  unfoldable pub osa : List A → List A → ℕ
+  osa [] ys = length ys
+  osa (x ∷ xs) [] = suc (length xs)
+  osa (x ∷ []) (y ∷ ys) = min (cost x y + osa [] ys) (min (1 + osa [] (y ∷ ys)) (1 + osa (x ∷ []) ys))
+  osa (x ∷ x' ∷ xs) (y ∷ []) =
+      min (cost x y + osa (x' ∷ xs) []) (min (1 + osa (x' ∷ xs) (y ∷ [])) (1 + osa (x ∷ x' ∷ xs) []))
+  osa (x ∷ x' ∷ xs) (y ∷ y' ∷ ys) =
+      let without =
+        min (cost x y + osa (x' ∷ xs) (y' ∷ ys))
+          (min (1 + osa (x' ∷ xs) (y ∷ y' ∷ ys)) (1 + osa (x ∷ x' ∷ xs) (y' ∷ ys))) in
+      cond (same x y' && same x' y) (min without (1 + osa xs ys)) without

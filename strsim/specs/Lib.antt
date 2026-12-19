@@ -1,0 +1,34 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+pub mod Distances
+pub mod Edits
+pub mod Lemmas
+pub mod Rows
+pub mod Scripts
+pub from Distances use levenshtein, osa
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Text.Characters use characters_of
+from Rattle.strsim.specs.Distances use differing
+from RattleGenerated.Prelude use Err, Ok, Result
+pub from Rows use Cell, Partners, Row
+pub from Scripts use Anything, Least, Script
+from native.Bool use eqb
+from native.List use length
+from std.Bool use Bool, cond
+from std.List use List, [], ◌∷◌
+
+-- The characters of a text, from its bytes
+abbrev pub characters : List ℕ → List ℕ
+characters = characters_of
+
+-- The Hamming distance, which only lists of one length have
+abbrev pub hamming : {A E : Type 0} (same : A → A → Bool) (error : E) → List A → List A → Result ℕ E
+hamming same error xs ys =
+    cond (eqb (length xs) (length ys)) (Ok (differing same xs ys)) (Err error)
+
+-- "Differing length arguments provided"
+abbrev pub message : List ℕ
+message = [ 0x44, 0x69, 0x66, 0x66, 0x65, 0x72, 0x69, 0x6e, 0x67, 0x20, 0x6c, 0x65, 0x6e, 0x67,
+    0x74, 0x68, 0x20, 0x61, 0x72, 0x67, 0x75, 0x6d, 0x65, 0x6e, 0x74, 0x73, 0x20, 0x70, 0x72, 0x6f,
+    0x76, 0x69, 0x64, 0x65, 0x64 ]

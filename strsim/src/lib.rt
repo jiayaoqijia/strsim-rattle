@@ -1,0 +1,107 @@
+// Copyright 2026 The strsim-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! How far apart two texts or two lists are, with the interface of the Rust crate `strsim`.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod rows;
+
+use std::error::Error;
+use std::fmt::{self, Display, Formatter};
+
+ghost { from Rattle.std.specs.Fmt use exactly };
+ghost { from native.Bool use eqb };
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StrSimError {
+    DifferentLengthArgs,
+}
+
+impl Display for StrSimError {
+    ghost shows = { λ _. Some (exactly specs.message) };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str("Differing length arguments provided")
+    }
+}
+
+impl Error for StrSimError {}
+
+pub type HammingResult = Result<usize, StrSimError>;
+
+/// The number of places where the two differ, or an error if their lengths differ.
+pub fn generic_hamming<T: PartialEq>(a: &[T], b: &[T]) -> HammingResult
+    ensures { result ≡ specs.hamming T-PartialEq.eq types.DifferentLengthArgs a.now b.now }
+{
+    if a.len() != b.len() {
+        return Err(StrSimError::DifferentLengthArgs);
+    }
+    let mut count = 0;
+    let mut i = 0;
+    while i < a.len() {
+        count += (a[i] != b[i]) as usize;
+        i += 1;
+    }
+    Ok(count)
+}
+
+/// The least number of elements to insert, delete or replace that turns one into the other.
+pub fn generic_levenshtein<T: PartialEq>(a: &[T], b: &[T]) -> usize
+    ensures { result ≡ specs.levenshtein T-PartialEq.eq a.now b.now }
+{
+    rows::levenshtein(a, b)
+}
+
+/// The least number of elements to insert, delete or replace, or of neighbours to swap, that turns one into the other.
+pub fn generic_damerau_levenshtein<T: PartialEq>(a: &[T], b: &[T]) -> usize
+    ensures { specs.Least (specs.Script T-PartialEq.eq specs.Anything a.now b.now) result }
+{
+    rows::damerau_levenshtein(a, b)
+}
+
+fn characters(text: &str) -> Vec<char>
+    ensures { result ≡ specs.characters text.now }
+{
+    text.chars().collect()
+}
+
+/// `generic_hamming` for the characters of two texts.
+pub fn hamming(a: &str, b: &str) -> HammingResult
+    ensures { result ≡ specs.hamming eqb types.DifferentLengthArgs (specs.characters a.now) (specs.characters b.now) }
+{
+    let mut left = a.chars();
+    let mut right = b.chars();
+    let mut count = 0;
+    'places: loop {
+        match (left.next(), right.next()) {
+            (Some(x), Some(y)) => count += (x != y) as usize,
+            (None, None) => return Ok(count),
+            _ => return Err(StrSimError::DifferentLengthArgs),
+        }
+    }
+}
+
+/// `generic_levenshtein` for the characters of two texts.
+pub fn levenshtein(a: &str, b: &str) -> usize
+    ensures { result ≡ specs.levenshtein eqb (specs.characters a.now) (specs.characters b.now) }
+{
+    rows::levenshtein(&characters(a), &characters(b))
+}
+
+/// Like Levenshtein, but two neighbours may also swap places. Nothing else happens to the two then.
+pub fn osa_distance(a: &str, b: &str) -> usize
+    ensures { result ≡ specs.osa eqb (specs.characters a.now) (specs.characters b.now) }
+{
+    rows::osa(&characters(a), &characters(b))
+}
+
+/// `generic_damerau_levenshtein` for the characters of two texts.
+pub fn damerau_levenshtein(a: &str, b: &str) -> usize
+    ensures {
+        specs.Least (specs.Script eqb specs.Anything (specs.characters a.now) (specs.characters b.now)) result
+    }
+{
+    rows::damerau_levenshtein(&characters(a), &characters(b))
+}

@@ -1,0 +1,133 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Text.Utf8 use IsUtf8
+from Rattle.strsim.crate.given use
+    generic_hamming-given, hamming-given, rows-damerau_levenshtein-given, rows-first_row-given,
+    rows-levenshtein-given, rows-next_damerau-given, rows-next_levenshtein-given, rows-next_osa-given, rows-osa-given
+from Rattle.strsim.crate.proofs.Partners use Column, Renewed
+from Rattle.strsim.crate.proofs.Tables use Mixed
+from Rattle.strsim.specs use Row, characters, levenshtein, osa
+from Rattle.strsim.specs.Distances use differing
+from Rattle.strsim.specs.Rows use Cell, Partners
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, take
+from std.Option use some
+from std.Path use ◌≡◌
+
+abbrev pub generic_hamming {𝓁} : (generics : _) → generic_hamming-given {𝓁, _} generics
+generic_hamming generics = record {
+  loop-i = λ now.
+      let same = generics.T-PartialEq.eq in
+      (now.i ≤ length now.a.now)
+      × (now.count ≤ now.i)
+      × (now.count + differing same (drop now.i now.a.now) (drop now.i now.b.now) ≡ differing same now.a.now now.b.now);
+  loop-i-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub rows-first_row {𝓁} : (generics : _) → rows-first_row-given {𝓁, _} generics
+rows-first_row generics = record {
+  fill = λ now.
+      (length now.row ≤ length now.b.now)
+      × ((j : ℕ) → j < length now.row → get_elem? now.row j ≡ some (suc j));
+  fill-measure = λ now. length now.b - length now.row;
+}
+
+abbrev pub rows-levenshtein {𝓁} : (generics : _) → rows-levenshtein-given {𝓁, _} generics
+rows-levenshtein generics = record {
+  rows = λ now.
+      let distance = levenshtein generics.T-PartialEq.eq (take now.i now.a.now) in
+      (now.i ≤ length now.a.now)
+      × (now.result ≡ distance now.b.now)
+      × Row (λ ys n. n ≡ distance ys) now.b.now now.row;
+  rows-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub rows-next_levenshtein {𝓁} : (generics : _) → rows-next_levenshtein-given {𝓁, _} generics
+rows-next_levenshtein generics = record {
+  columns = λ now.
+      let distance = levenshtein generics.T-PartialEq.eq in
+      let before = take now.i now.a.now in
+      let after = take (now.i + 1) now.a.now in
+      (now.j ≤ length now.b.now)
+      × (now.corner ≡ distance before (take now.j now.b.now))
+      × (now.left ≡ distance after (take now.j now.b.now))
+      × Mixed (λ ys n. n ≡ distance before ys) (λ ys n. n ≡ distance after ys) now.b.now now.j now.row.old;
+  columns-measure = λ now. length now.b - now.j;
+}
+
+abbrev pub rows-osa {𝓁} : (generics : _) → rows-osa-given {𝓁, _} generics
+rows-osa generics = record {
+  rows = λ now.
+      let distance = osa generics.T-PartialEq.eq in
+      (now.i ≤ length now.a.now)
+      × (now.result ≡ distance (take now.i now.a.now) now.b.now)
+      × Row (λ ys n. n ≡ distance (take now.i now.a.now) ys) now.b.now now.last
+      × Row (λ ys n. n ≡ distance (take (now.i - 1) now.a.now) ys) now.b.now now.row;
+  rows-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub rows-next_osa {𝓁} : (generics : _) → rows-next_osa-given {𝓁, _} generics
+rows-next_osa generics = record {
+  columns = λ now.
+      let distance = osa generics.T-PartialEq.eq in
+      let older = take (now.i - 1) now.a.now in
+      let before = take now.i now.a.now in
+      let after = take (now.i + 1) now.a.now in
+      (now.j ≤ length now.b.now)
+      × (now.corner ≡ distance before (take now.j now.b.now))
+      × (now.left ≡ distance after (take now.j now.b.now))
+      × (now.far ≡ distance older (take now.j now.b.now))
+      × (now.farther ≡ distance older (take (now.j - 1) now.b.now))
+      × Mixed (λ ys n. n ≡ distance older ys) (λ ys n. n ≡ distance after ys) now.b.now now.j now.row.old;
+  columns-measure = λ now. length now.b - now.j;
+}
+
+abbrev pub rows-damerau_levenshtein {𝓁} : (generics : _) → rows-damerau_levenshtein-given {𝓁, _} generics
+rows-damerau_levenshtein generics = record {
+  rows = λ now.
+      let Is = Cell generics.T-PartialEq.eq in
+      (now.i ≤ length now.a.now)
+      × Is (take now.i now.a.now) now.b.now now.result
+      × Row (Is (take now.i now.a.now)) now.b.now now.last
+      × Row (Is (take (now.i - 1) now.a.now)) now.b.now now.row
+      × Partners generics.T-PartialEq.eq (take now.i now.a.now) now.b.now now.partners now.before;
+  rows-measure = λ now. length now.a - now.i;
+}
+
+abbrev pub rows-next_damerau {𝓁} : (generics : _) → rows-next_damerau-given {𝓁, _} generics
+rows-next_damerau generics = record {
+  columns = λ now.
+      let same = generics.T-PartialEq.eq in
+      let Is = Cell same in
+      let older = take (now.i - 1) now.a.now in
+      let before = take now.i now.a.now in
+      let after = take (now.i + 1) now.a.now in
+      (now.j ≤ length now.b.now)
+      × Is before (take now.j now.b.now) now.corner
+      × Is after (take now.j now.b.now) now.left
+      × Is older (take now.j now.b.now) now.far
+      × Is before (take (now.j - 1) now.b.now) now.beside
+      × ((x : _) → get_elem? now.a.now now.i ≡ some x → Column same x older now.b.now now.j now.partner now.rest)
+      × Mixed (Is older) (Is after) now.b.now now.j now.row.old
+      × Renewed same before after now.b.now now.j now.partners.old now.before.old;
+  columns-measure = λ now. length now.b - now.j;
+}
+
+abbrev pub hamming {𝓁} : hamming-given {𝓁, _}
+hamming = record {
+  places = λ now.
+      let xs = characters now.a.now in
+      let ys = characters now.b.now in
+      IsUtf8 now.left
+      × IsUtf8 now.right
+      × (length xs + length (characters now.right) ≡ length ys + length (characters now.left))
+      × (now.count + length (characters now.left) ≤ length xs)
+      × (now.count + differing eqb (characters now.left) (characters now.right) ≡ differing eqb xs ys);
+  places-measure = λ now. length now.left;
+}

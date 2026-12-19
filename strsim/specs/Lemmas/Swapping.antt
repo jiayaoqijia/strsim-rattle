@@ -1,0 +1,315 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The distance with swaps of any two elements is the least number of edits and exchanges of neighbours.
+
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌≤◌
+from Rattle.strsim.specs.Distances use cost
+from Rattle.strsim.specs.Edits use Changes, EditOrExchange, delete, insert, neighbours, next, none, replace
+from Rattle.strsim.specs.Scripts use Anything, Least, Script, Step, done, then
+from Rattle.strsim.specs.Scripts use delete as step-delete, insert as step-insert, meet, swap
+from native.List use length
+from std.Bool use Bool, false, true
+from std.List use List, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- One change, from the first element on
+
+pub data Near {A : Type 0} : List A → List A → Type 0 where
+  longer : (z : A) (xs : List A) → Near (z ∷ xs) xs
+  shorter : (z : A) (xs : List A) → Near xs (z ∷ xs)
+  other : (z x : A) (xs : List A) → Near (z ∷ xs) (x ∷ xs)
+  exchanged : (x x' : A) (xs : List A) → Near (x ∷ x' ∷ xs) (x' ∷ x ∷ xs)
+  later : (x : A) {xs ys : List A} → Near xs ys → Near (x ∷ xs) (x ∷ ys)
+
+mod _ {A : Type 0} where
+  behind : (front : List A) {xs ys : List A} → Near xs ys → Near (front ++ xs) (front ++ ys)
+  behind [] near = near
+  behind (x ∷ front) near = later x (behind front near)
+
+  pub near_change : {xs ys : List A} → EditOrExchange xs ys → Near xs ys
+  near_change (inl (insert front y back)) = behind front (shorter y back)
+  near_change (inl (delete front x back)) = behind front (longer x back)
+  near_change (inl (replace front x y back)) = behind front (other x y back)
+  near_change (inr (neighbours front x x' back)) = behind front (exchanged x x' back)
+
+  -- Where a change is in a list with `x'` in it
+  data Place (before : List A) (x' : A) (rest ws : List A) : Type 0 where
+    inner : (before' : List A) → ws ≡ before' ++ x' ∷ rest → length before' ≤ suc (length before)
+          → Place before x' rest ws
+    lost : ws ≡ before ++ rest → Place before x' rest ws
+    changed : (z : A) → ws ≡ before ++ z ∷ rest → Place before x' rest ws
+    earlier : (front : List A) (u : A) → ws ≡ front ++ x' ∷ u ∷ rest → length before ≡ suc (length front)
+      → Place before x' rest ws
+    across : (w : A) (rest' : List A) → rest ≡ w ∷ rest' → ws ≡ before ++ w ∷ x' ∷ rest' → Place before x' rest ws
+    beyond : {rest' : List A} → Near rest' rest → ws ≡ before ++ x' ∷ rest' → Place before x' rest ws
+
+  one_more : (u : A) {before : List A} {x' : A} {rest ws : List A}
+      → Place before x' rest ws → Place (u ∷ before) x' rest (u ∷ ws)
+  one_more u (inner before' is short) = inner (u ∷ before') (ap (λ it. u ∷ it) is) omega
+  one_more u (lost is) = lost (ap (λ it. u ∷ it) is)
+  one_more u (changed z is) = changed z (ap (λ it. u ∷ it) is)
+  one_more u (earlier front v is count) = earlier (u ∷ front) v (ap (λ it. u ∷ it) is) omega
+  one_more u (across w rest' from is) = across w rest' from (ap (λ it. u ∷ it) is)
+  one_more u (beyond near is) = beyond near (ap (λ it. u ∷ it) is)
+
+  place : (before : List A) (x' : A) (rest : List A) {ws : List A} → Near ws (before ++ x' ∷ rest)
+        → Place before x' rest ws
+  place [] x' rest (longer z _) = inner [ z ] refl omega
+  place [] x' rest (shorter _ _) = lost refl
+  place [] x' rest (other z _ _) = changed z refl
+  place [] x' (w ∷ rest) (exchanged _ _ _) = across w rest refl refl
+  place [] x' rest (later _ near) = beyond near refl
+  place (u ∷ []) x' rest (longer z _) = inner [ z, u ] refl omega
+  place (u ∷ []) x' rest (shorter _ _) = inner [] refl omega
+  place (u ∷ []) x' rest (other z _ _) = inner [ z ] refl omega
+  place (u ∷ []) x' rest (exchanged _ _ _) = earlier [] u refl refl
+  place (u ∷ []) x' rest (later _ near) = one_more u (place [] x' rest near)
+  place (u ∷ v ∷ before) x' rest (longer z _) = inner (z ∷ u ∷ v ∷ before) refl omega
+  place (u ∷ v ∷ before) x' rest (shorter _ _) = inner (v ∷ before) refl omega
+  place (u ∷ v ∷ before) x' rest (other z _ _) = inner (z ∷ v ∷ before) refl omega
+  place (u ∷ v ∷ before) x' rest (exchanged _ _ _) = inner (v ∷ u ∷ before) refl omega
+  place (u ∷ v ∷ before) x' rest (later _ near) = one_more u (place (v ∷ before) x' rest near)
+
+mod _ {A : Type 0} (same : A → A → Bool) where
+  abbrev S : List A → List A → ℕ → Type 0
+  S = Script same Anything
+
+  -- A script that costs no more than `n`
+  abbrev pub Within : List A → List A → ℕ → Type 0
+  Within xs ys n = (m : ℕ) × S xs ys m × (m ≤ n)
+
+  whole : {xs ys : List A} {n : ℕ} → S xs ys n → Within xs ys n
+  whole {n} script = (n, script, omega)
+
+  weaken : {xs ys : List A} {m n : ℕ} → Within xs ys m → m ≤ n → Within xs ys n
+  weaken (k, script, less) more = (k, script, omega)
+
+  one : {us vs xs ys : List A} {m n : ℕ} → Step same Anything us vs m → Within xs ys n
+        → Within (us ++ xs) (vs ++ ys) (m + n)
+  one {m} step (k, script, less) = (m + k, then step script, omega)
+
+  deleting : (us : List A) {xs ys : List A} {n : ℕ} → Within xs ys n → Within (us ++ xs) ys (length us + n)
+  deleting [] it = weaken it omega
+  deleting (u ∷ us) it = weaken (one (step-delete u) (deleting us it)) omega
+
+  inserting : (vs : List A) {xs ys : List A} {n : ℕ} → Within xs ys n → Within xs (vs ++ ys) (length vs + n)
+  inserting [] it = weaken it omega
+  inserting (v ∷ vs) it = weaken (one (step-insert v) (inserting vs it)) omega
+
+  free : (x y : A) → same x y ≡ true → cost same x y ≡ 0
+  free x y is = rw is refl
+
+  cheap : (x y : A) → cost same x y ≤ 1
+  cheap x y = grind
+
+  meeting : (x y : A) {xs ys : List A} {n : ℕ} → Within xs ys n → Within (x ∷ xs) (y ∷ ys) (cost same x y + n)
+  meeting x y it = one (meet x y) it
+
+  matching : (x y : A) {xs ys : List A} {n : ℕ} → same x y ≡ true → Within xs ys n → Within (x ∷ xs) (y ∷ ys) n
+  matching x y is it = weaken (meeting x y it) (omega only (free x y is))
+
+  swapping : (x x' y y' : A) (before after : List A) {xs ys : List A} {n : ℕ}
+      → same x y' ≡ true → same x' y ≡ true → Within xs ys n
+      → Within (x ∷ before ++ x' ∷ xs) (y ∷ after ++ y' ∷ ys) (length before + 1 + length after + n)
+  swapping x x' y y' before after {xs} {ys} one' two it =
+      rw (sym (append_assoc before [ x' ] xs), sym (append_assoc after [ y' ] ys))
+        (one (swap x x' y y' before after tt one' two) it)
+
+  -- What a script does with the first element: either it isn't needed, or it meets one that is the same.
+  data Fate (x : A) (rest ys : List A) (n : ℕ) : Type 0 where
+    spared : Within rest ys n → Fate x rest ys n
+    matched : (gap : List A) (y : A) (ys' : List A) {k : ℕ}
+      → ys ≡ gap ++ y ∷ ys' → same x y ≡ true → Within rest ys' k → length gap + k ≤ n → Fate x rest ys n
+
+  after_swap : (x' y y' : A) (vs : List A) {xs ys : List A} {n : ℕ}
+      → same x' y ≡ true → Within xs ys n → Within (x' ∷ xs) (y ∷ vs ++ y' ∷ ys) (length vs + 1 + n)
+  after_swap x' y y' vs two it = weaken (matching x' y two (inserting vs (inserting [ y' ] it))) omega
+
+  fate : {zs ys : List A} {n : ℕ} → S zs ys n → (x : A) (rest : List A) → zs ≡ x ∷ rest → Fate x rest ys n
+  fate done x rest is = absurd cc
+  fate (then {xs} {ys} {n} (meet z y) script) x rest is = go (same x y) refl
+    where
+      is_rest : xs ≡ rest
+      is_rest = cc
+
+      is_first : z ≡ x
+      is_first = cc
+
+      it : Within rest ys n
+      it = (n, subst (λ us. S us ys n) is_rest script, omega)
+
+      go : (b : Bool) → same x y ≡ b → Fate x rest (y ∷ ys) (cost same z y + n)
+      go true equal = matched [] y ys refl equal it omega
+      go false differ = spared (weaken (inserting [ y ] it) (omega only (costs)))
+        where
+          costs : cost same z y ≡ 1
+          costs = rw (is_first, differ) refl
+  fate (then {xs} {ys} {n} (step-delete z) script) x rest is = spared (n, subst (λ us. S us ys n) cc script, omega)
+  fate (then (step-insert y) script) x rest is = elim (fate script x rest is) [
+      spared it ↦ spared (inserting [ y ] it)
+    | matched gap y' ys' from equal it less ↦ matched (y ∷ gap) y' ys' (ap (λ ws. y ∷ ws) from) equal it omega
+    ]
+  fate (then {xs} {ys} {n} (swap z x' y y' us vs _ one' two) script) x rest is =
+      let is_rest : us ++ x' ∷ xs ≡ rest = sym (append_assoc us [ x' ] xs) ∙ cc in
+      spared (rw (sym is_rest, append_assoc vs [ y' ] ys)
+        (weaken (deleting us (after_swap x' y y' vs two (whole script))) omega))
+
+  -- ---- One change before a script costs at most 1 more.
+
+  abbrev Next : List A → List A → ℕ → Type 0
+  Next zs ys n = (ws : List A) → Near ws zs → Within ws ys (suc n)
+
+  at_meet : (x y : A) {rest ys : List A} {n : ℕ} → S rest ys n → Next rest ys n
+      → Next (x ∷ rest) (y ∷ ys) (cost same x y + n)
+  at_meet x y script ih _ (longer z _) = weaken (deleting [ z ] (meeting x y (whole script))) omega
+  at_meet x y script ih _ (shorter _ _) = weaken (inserting [ y ] (whole script)) omega
+  at_meet x y script ih _ (other z _ _) = weaken (meeting z y (whole script)) (omega only (cheap z y))
+  at_meet x y script ih _ (later _ change) = weaken (meeting x y (ih _ change)) omega
+  at_meet x y {ys = ys} {n} script ih _ (exchanged a _ xs) = go (same x y) refl
+    where
+      go : (b : Bool) → same x y ≡ b → Within (a ∷ x ∷ xs) (y ∷ ys) (suc (cost same x y + n))
+      go true equal = elim (fate script a xs refl) [
+          spared it ↦ weaken (deleting [ a ] (matching x y equal it)) omega
+        | matched gap y' ys' from same' it less ↦
+            rw from (weaken (swapping a x y y' [] gap same' equal it) (omega only less))
+        ]
+      go false differ = weaken (meeting a y (ih _ (other x a xs))) (omega only (cheap a y, costs))
+        where
+          costs : cost same x y ≡ 1
+          costs = rw differ refl
+
+  at_delete : (x : A) {rest ys : List A} {n : ℕ} → S rest ys n → Next rest ys n → Next (x ∷ rest) ys (1 + n)
+  at_delete x script ih _ (longer z _) = weaken (deleting [ z, x ] (whole script)) omega
+  at_delete x script ih _ (shorter _ _) = weaken (whole script) omega
+  at_delete x script ih _ (other z _ _) = weaken (deleting [ z ] (whole script)) omega
+  at_delete x script ih _ (later _ change) = weaken (deleting [ x ] (ih _ change)) omega
+  at_delete x script ih _ (exchanged a _ xs) = weaken (ih _ (later a (longer x xs))) omega
+
+  mod _ (x x' y y' : A) (vs : List A) {rest ys : List A} {n : ℕ} (one' : same x y' ≡ true) (two : same x' y ≡ true)
+      (script : S rest ys n) (ih : Next rest ys n) where
+    it : Within rest ys n
+    it = whole script
+
+    before_swap : {ws : List A} {m : ℕ} → Within ws ys m → Within (x ∷ ws) (y ∷ vs ++ y' ∷ ys) (length vs + 1 + m)
+    before_swap rest' = weaken (inserting (y ∷ vs) (matching x y' one' rest')) omega
+
+    abbrev Goal : (us ws : List A) → Type 0
+    Goal us ws = Within ws (y ∷ vs ++ y' ∷ ys) (suc (length us + 1 + length vs + n))
+
+    at_front : (us : List A) (a : A) (xs : List A) → a ∷ xs ≡ us ++ x' ∷ rest → Goal us (a ∷ x ∷ xs)
+    at_front [] a xs is =
+        let first : a ≡ x' = cc in
+        let others : xs ≡ rest = cc in
+        rw (first, others) (weaken (matching x' y two (inserting vs (matching x y' one' it))) omega)
+    at_front (u ∷ us) a xs is =
+        let first : a ≡ u = cc in
+        let others : xs ≡ us ++ x' ∷ rest = cc in
+        rw (first, others) (weaken (deleting [ u ] (swapping x x' y y' us vs one' two it)) omega)
+
+    at_swap : (us tail ws : List A) → tail ≡ us ++ x' ∷ rest → Near ws (x ∷ tail) → Goal us ws
+    at_swap us tail _ to (longer z _) = rw to (weaken (deleting [ z ] (swapping x x' y y' us vs one' two it)) omega)
+    at_swap us tail _ to (shorter _ _) = rw to (weaken (deleting us (after_swap x' y y' vs two it)) omega)
+    at_swap us tail _ to (other z _ _) = rw to (weaken (deleting (z ∷ us) (after_swap x' y y' vs two it)) omega)
+    at_swap us _ _ to (exchanged a _ xs) = at_front us a xs to
+    at_swap us _ _ to (later _ {xs = ws} change) = elim (place us x' rest (subst (Near ws) to change)) [
+        inner us' is less ↦ rw is (weaken (swapping x x' y y' us' vs one' two it) omega)
+      | lost is ↦ rw is (weaken (before_swap (deleting us it)) omega)
+      | changed z is ↦ rw is (weaken (before_swap (deleting us (deleting [ z ] it))) omega)
+      | earlier front u is count ↦
+          rw is (weaken (swapping x x' y y' front vs one' two (deleting [ u ] it)) omega)
+      | across w rest' from is ↦
+          rw is (weaken (before_swap (deleting us (ih (w ∷ x' ∷ rest')
+            (subst (Near (w ∷ x' ∷ rest')) (sym from) (later w (longer x' rest')))))) omega)
+      | beyond near is ↦ rw is (weaken (swapping x x' y y' us vs one' two (ih _ near)) omega)
+      ]
+
+  pub one_change : {zs ys : List A} {n : ℕ} → S zs ys n → Next zs ys n
+  one_change done _ (longer z _) = weaken (deleting [ z ] (whole done)) omega
+  one_change (then (meet x y) script) ws change = at_meet x y script (one_change script) ws change
+  one_change (then (step-delete x) script) ws change = at_delete x script (one_change script) ws change
+  one_change (then (step-insert y) script) ws change = weaken (inserting [ y ] (one_change script ws change)) omega
+  one_change (then {xs} {ys} {n} (swap x x' y y' us vs _ one' two) script) ws change =
+      rw (append_assoc vs [ y' ] ys)
+        (at_swap x x' y y' vs one' two script (one_change script) us _ ws (append_assoc us [ x' ] xs) change)
+
+  mod _ (equal : (x y : A) → same x y ≡ true → x ≡ y) (reflexive : (x : A) → same x x ≡ true) where
+    unchanged : (xs : List A) → Within xs xs 0
+    unchanged [] = whole done
+    unchanged (x ∷ xs) = matching x x (reflexive x) (unchanged xs)
+
+    -- Changes make a script that costs no more.
+    pub as_script : {xs ys : List A} {n : ℕ} → Changes EditOrExchange xs ys n → Within xs ys n
+    as_script {xs} none = unchanged xs
+    as_script {xs} (next change more) =
+        let (m, script, less) = as_script more in
+        weaken (one_change script xs (near_change change)) omega
+
+    -- ---- And a script makes as many changes as it costs.
+
+    abbrev C : List A → List A → ℕ → Type 0
+    C = Changes EditOrExchange
+
+    then_more : {xs ys zs : List A} {m n : ℕ} → C xs ys m → C ys zs n → C xs zs (m + n)
+    then_more {xs} {zs} none more = subst (C xs zs) omega more
+    then_more {xs} {zs} (next change first) more = subst (C xs zs) omega (next change (then_more first more))
+
+    beside : (x : A) {xs ys : List A} {n : ℕ} → C xs ys n → C (x ∷ xs) (x ∷ ys) n
+    beside x none = none
+    beside x (next change more) = next (moved change) (beside x more)
+      where
+        moved : {xs ys : List A} → EditOrExchange xs ys → EditOrExchange (x ∷ xs) (x ∷ ys)
+        moved (inl (insert front y back)) = inl (insert (x ∷ front) y back)
+        moved (inl (delete front y back)) = inl (delete (x ∷ front) y back)
+        moved (inl (replace front y z back)) = inl (replace (x ∷ front) y z back)
+        moved (inr (neighbours front y y' back)) = inr (neighbours (x ∷ front) y y' back)
+
+    after : (front : List A) {xs ys : List A} {n : ℕ} → C xs ys n → C (front ++ xs) (front ++ ys) n
+    after [] changes = changes
+    after (x ∷ front) changes = beside x (after front changes)
+
+    dropped : (us xs : List A) → C (us ++ xs) xs (length us)
+    dropped [] xs = none
+    dropped (u ∷ us) xs = next (inl (delete [] u (us ++ xs))) (dropped us xs)
+
+    added : (vs xs : List A) → C xs (vs ++ xs) (length vs)
+    added [] xs = none
+    added (v ∷ vs) xs = next (inl (insert [] v xs)) (beside v (added vs xs))
+
+    met : (x y : A) {xs ys : List A} {n : ℕ} → C xs ys n → C (x ∷ xs) (y ∷ ys) (cost same x y + n)
+    met x y {xs} {ys} {n} changes = go (same x y) refl
+      where
+        go : (b : Bool) → same x y ≡ b → C (x ∷ xs) (y ∷ ys) (cost same x y + n)
+        go true is =
+            subst (C (x ∷ xs) (y ∷ ys)) (omega only (free x y is))
+              (subst (λ z. C (x ∷ xs) (z ∷ ys) n) (equal x y is) (beside x changes))
+        go false is =
+            let costs : cost same x y ≡ 1 = rw is refl in
+            subst (C (x ∷ xs) (y ∷ ys)) (omega only costs) (next (inl (replace [] x y xs)) (beside y changes))
+
+    swapped : (x x' : A) (us vs : List A) {xs ys : List A} {n : ℕ}
+        → C xs ys n → C (x ∷ us ++ x' ∷ xs) (x' ∷ vs ++ x ∷ ys) (length us + 1 + length vs + n)
+    swapped x x' us vs {xs} {ys} changes =
+        subst (C (x ∷ us ++ x' ∷ xs) (x' ∷ vs ++ x ∷ ys)) omega
+          (then_more (beside x (dropped us (x' ∷ xs)))
+            (next (inr (neighbours [] x x' xs))
+              (then_more (beside x' (added vs (x ∷ xs))) (beside x' (after vs (beside x changes))))))
+
+    pub as_changes : {xs ys : List A} {n : ℕ} → S xs ys n → C xs ys n
+    as_changes done = none
+    as_changes (then (meet x y) script) = met x y (as_changes script)
+    as_changes (then (step-delete x) script) =
+        subst (C _ _) omega (next (inl (delete [] x _)) (as_changes script))
+    as_changes (then (step-insert y) script) =
+        subst (C _ _) omega (next (inl (insert [] y _)) (beside y (as_changes script)))
+    as_changes (then {xs} {ys} (swap x x' y y' us vs _ one' two) script) =
+        rw (append_assoc us [ x' ] xs, append_assoc vs [ y' ] ys, sym (equal x y' one'), sym (equal x' y two))
+          (swapped x x' us vs (as_changes script))
+
+    pub swaps_least : (xs ys : List A) (n : ℕ) → Least (S xs ys) n → Least (C xs ys) n
+    swaps_least xs ys n (script, least) =
+        (as_changes script, λ m changes.
+          let (k, other', less) = as_script changes in
+          let bound = least k other' in
+          omega only (bound, less))

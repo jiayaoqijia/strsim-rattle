@@ -1,0 +1,41 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Ways to turn one list into another, part by part, and what they cost.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+from Rattle.strsim.specs.Distances use cost
+from native.List use length
+from std.Bool use Bool, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ◌≡◌
+
+mod _ {A : Type 0} (same : A → A → Bool) (Between : List A → List A → Type 0) where
+  -- One part, what it becomes, and the cost. In a swap, `x` and `x'` change places. If other elements are between
+  -- them, those are deleted first, and others may be inserted there afterwards.
+  pub data Step : List A → List A → ℕ → Type 0 where
+    meet : (x y : A) → Step [ x ] [ y ] (cost same x y)
+    delete : (x : A) → Step [ x ] [] 1
+    insert : (y : A) → Step [] [ y ] 1
+    swap : (x x' y y' : A) (before after : List A)
+      → Between before after
+      → same x y' ≡ true
+      → same x' y ≡ true
+      → Step (x ∷ before ++ [ x' ]) (y ∷ after ++ [ y' ]) (length before + 1 + length after)
+
+  pub data Script : List A → List A → ℕ → Type 0 where
+    done : Script [] [] 0
+    then : {us vs xs ys : List A} {m n : ℕ}
+      → Step us vs m → Script xs ys n → Script (us ++ xs) (vs ++ ys) (m + n)
+
+-- A number with this property, and none is smaller.
+abbrev pub Least : (ℕ → Type 0) → ℕ → Type 0
+Least P n = P n × ((m : ℕ) → P m → n ≤ m)
+
+-- ---- What may be between two elements that swap places
+
+abbrev pub Nothing : {A : Type 0} → List A → List A → Type 0
+Nothing before after = (before ≡ []) × (after ≡ [])
+
+abbrev pub Anything : {A : Type 0} → List A → List A → Type 0
+Anything _ _ = Unit {0}

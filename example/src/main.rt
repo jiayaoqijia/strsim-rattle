@@ -1,0 +1,52 @@
+// Copyright 2026 The strsim-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Finds the name that a misspelled one was probably meant to be, and proves that none of the others is closer.
+
+#![targets("x86_64-linux")]
+
+use strsim::levenshtein;
+
+ghost { from Rattle.strsim.specs use characters, levenshtein as distance };
+ghost { from native.Bool use eqb };
+ghost { from native.List use get_elem? };
+
+/// The position of the name that is closest to `word`. There is none only if there are no names.
+#[total]
+pub fn closest(word: &str, names: &[&str]) -> Option<usize>
+    ensures found {
+        (i : ℕ) → result ≡ Some i
+          → (name : _) × get_elem? names.now i ≡ Some name
+            × ((j : ℕ) (other : _) → get_elem? names.now j ≡ Some other
+              → distance eqb (characters word.now) (characters name.now)
+                ≤ distance eqb (characters word.now) (characters other.now))
+    }
+    ensures missing { result ≡ None → names.now ≡ [] }
+{
+    if names.len() == 0 {
+        return None;
+    }
+    let mut best = 0;
+    let mut least = levenshtein(word, names[0]);
+    let mut i = 1;
+    while i < names.len() {
+        let distance = levenshtein(word, names[i]);
+        if distance < least {
+            best = i;
+            least = distance;
+        }
+        i += 1;
+    }
+    Some(best)
+}
+
+#[unconfined]
+fn main() {
+    let names = ["build", "bench", "clean", "test"];
+    assert!(strsim::levenshtein("kitten", "sitting") == 3);
+    assert!(strsim::osa_distance("ab", "bca") == 3);
+    assert!(strsim::damerau_levenshtein("ab", "bca") == 2);
+    if let Some(i) = closest("biuld", &names) {
+        println!("no command \"biuld\", did you mean \"{}\"?", names[i]);
+    }
+}

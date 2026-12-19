@@ -1,0 +1,201 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Swaps with anything in between. Only the last partner of each element has to be tried, and only next to it.
+
+from Prim.Native.Nat use max, min, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.strsim.specs.Lemmas.Endings use
+    Swapped, all_deleted, all_inserted, all_met, and_step, cost_le, joined, least_next, moved
+from Rattle.strsim.specs.Distances use cost
+from Rattle.strsim.specs.Rows use Cell, latest
+from Rattle.strsim.specs.Scripts use Anything, Script, meet, swap, then
+from native.List use length, length-append, length-take, take, take-append, take_left, take_of_length-le
+from native.Nat use le_refl
+from std.Bool use Bool, false, true
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} (test : A → Bool) where
+  pub latest-new : (xs : List A) (x : A) → test x ≡ true → latest test (xs ++ [ x ]) ≡ suc (length xs)
+  unfolding latest
+  latest-new [] x passes = rw passes refl
+  latest-new (a ∷ xs) x passes = grind (latest-new xs x passes)
+
+  pub latest-keep : (xs : List A) (x : A) → test x ≡ false → latest test (xs ++ [ x ]) ≡ latest test xs
+  unfolding latest
+  latest-keep [] x fails = rw fails refl
+  latest-keep (a ∷ xs) x fails = rw (latest-keep xs x fails) refl
+
+  pub latest-le : (xs : List A) → latest test xs ≤ length xs
+  unfolding latest
+  latest-le [] = omega
+  latest-le (x ∷ xs) = grind (latest-le xs)
+
+  pub latest-after : (front : List A) (x : A) (us : List A) → test x ≡ true
+        → length front < latest test (front ++ x ∷ us)
+  unfolding latest
+  latest-after [] x us passes = grind
+  latest-after (a ∷ front) x us passes = grind (latest-after front x us passes)
+
+  -- What is at that position
+  pub record Found (xs : List A) (k : ℕ) : Type 0 where
+    pub front : List A
+    pub x' : A
+    pub us : List A
+    pub from : xs ≡ front ++ x' ∷ us
+    pub at : length front ≡ k
+    pub passes : test x' ≡ true
+
+  pub latest-found : (xs : List A) (k : ℕ) → latest test xs ≡ suc k → Found xs k
+  unfolding latest
+  latest-found [] k is = absurd omega
+  latest-found (x ∷ xs) k is = by_rest (latest test xs) refl (latest-found xs)
+    where
+      by_rest : (n : ℕ) → latest test xs ≡ n → ((j : ℕ) → latest test xs ≡ suc j → Found xs j) → Found (x ∷ xs) k
+      by_rest zero none _ = by_first (test x) refl
+        where
+          by_first : (b : Bool) → test x ≡ b → Found (x ∷ xs) k
+          by_first true passes = record {
+            front = [];
+            x' = x;
+            us = xs;
+            from = refl;
+            at = grind only (is, none, passes);
+            passes = passes;
+          }
+          by_first false fails = absurd (grind only (is, none, fails))
+      by_rest (suc n) some rest =
+          let it = rest n some in
+          record {
+            front = x ∷ it.front;
+            x' = it.x';
+            us = it.us;
+            from = ap (λ l. x ∷ l) it.from;
+            at = grind only (is, some, it.at);
+            passes = it.passes;
+          }
+
+mod _ {A : Type 0} where
+  pub take-before : (front : List A) (x : A) (us : List A) (k : ℕ)
+      → length front ≤ k → take k (front ++ x ∷ us) ≡ front ++ take (k - length front) (x ∷ us)
+  take-before front x us k less =
+      take-append k front (x ∷ us) ∙ ap (λ it. it ++ take (k - length front) (x ∷ us)) (take_of_length-le front less)
+
+  pub length-around : (front : List A) (x : A) (us : List A) → length (front ++ x ∷ us) ≡ length front + suc (length us)
+  length-around front x us = length-append front (x ∷ us)
+
+mod _ {A : Type 0} (same : A → A → Bool) where
+  abbrev S : List A → List A → ℕ → Type 0
+  S = Script same Anything
+
+  abbrev Is : List A → List A → ℕ → Type 0
+  Is = Cell same
+
+  -- The cheapest without a swap at the end
+  abbrev pub plain : (x y : A) (both left up : ℕ) → ℕ
+  plain x y both left up = min (cost same x y + both) (min (1 + left) (1 + up))
+
+  -- With more elements at the end of both, it can't cost more than to delete and insert those.
+  pub further : (xs us ys vs : List A) {n m : ℕ} → Is (xs ++ us) (ys ++ vs) n → S xs ys m
+        → n ≤ m + (length us + length vs)
+  further xs us ys vs {n} {m} least script =
+      least.1 _ (joined same Anything script
+        (moved same Anything (append-nil us) refl refl
+          (joined same Anything (all_deleted same Anything us) (all_inserted same Anything vs))))
+
+  -- What a swap encloses costs little more without it.
+  pub around : (xs : List A) (x : A) (ys : List A) (y : A) {both n : ℕ}
+      → Is xs ys both
+      → (it : Swapped same Anything xs x ys y n)
+      → both ≤ it.before + 1 + max (length it.us) (length it.vs)
+  around xs x ys y {both} {n} least it =
+      let (m, script, small) = all_met same Anything it.us it.vs in
+      omega only (small, cost_le same Anything it.x' it.y',
+        least.1 _ (moved same Anything (sym it.from) (sym it.to) refl
+          (joined same Anything it.script (then (meet it.x' it.y') script))))
+
+  mod _ (xs : List A) (x : A) (ys : List A) (y : A) {both left up : ℕ}
+      (is_both : Is xs ys both) (is_left : Is xs (ys ++ [ y ]) left) (is_up : Is (xs ++ [ x ]) ys up) where
+
+    -- If the last two elements are the same, no swap is better than to keep them.
+    pub cell-same : same x y ≡ true → Is (xs ++ [ x ]) (ys ++ [ y ]) (plain x y both left up)
+    cell-same equal =
+        subst (Is (xs ++ [ x ]) (ys ++ [ y ])) omega
+          (least_next same Anything xs x ys y is_both is_left is_up (inr (le_refl _)) λ n it.
+            let free : cost same x y ≡ 0 = rw equal refl in
+            omega only (free, around xs x ys y is_both it, it.costs))
+
+    -- If one of them has no partner in the other list
+    pub cell-alone : (latest (λ x'. same x' y) xs ≡ 0) ⊎ (latest (λ y'. same x y') ys ≡ 0)
+        → Is (xs ++ [ x ]) (ys ++ [ y ]) (plain x y both left up)
+    cell-alone none =
+        subst (Is (xs ++ [ x ]) (ys ++ [ y ])) omega
+          (least_next same Anything xs x ys y is_both is_left is_up (inr (le_refl _)) λ n it.
+            let row = latest-after (λ x'. same x' y) it.front it.x' it.us it.one in
+            let column = latest-after (λ y'. same x y') it.front' it.y' it.vs it.other in
+            absurd (elim none [
+                inl no_row ↦ omega only (no_row, ap (latest (λ x'. same x' y)) it.from, row)
+              | inr no_column ↦ omega only (no_column, ap (latest (λ y'. same x y')) it.to, column)
+              ]))
+
+    -- If both have one, the last ones are the best to swap with.
+    pub cell-swap : (k l rest : ℕ)
+        → latest (λ x'. same x' y) xs ≡ suc k
+        → latest (λ y'. same x y') ys ≡ suc l
+        → Is (take k xs) (take l ys) rest
+        → Is (xs ++ [ x ]) (ys ++ [ y ])
+            (min (plain x y both left up) (rest + (length xs - suc k) + 1 + (length ys - suc l)))
+    cell-swap k l rest row column is_rest =
+        least_next same Anything xs x ys y is_both is_left is_up (inl script) λ n it.
+          let before = latest-after (λ x'. same x' y) it.front it.x' it.us it.one in
+          let before' = latest-after (λ y'. same x y') it.front' it.y' it.vs it.other in
+          let early : length it.front ≤ k = omega only (before, row, ap (latest (λ x'. same x' y)) it.from) in
+          let early' : length it.front' ≤ l = omega only (before', column, ap (latest (λ y'. same x y')) it.to) in
+          let more = take (k - length it.front) (it.x' ∷ it.us) in
+          let more' = take (l - length it.front') (it.y' ∷ it.vs) in
+          let cut : take k xs ≡ it.front ++ more = ap (take k) it.from ∙ take-before it.front it.x' it.us k early in
+          let cut' : take l ys ≡ it.front' ++ more' = ap (take l) it.to ∙ take-before it.front' it.y' it.vs l early' in
+          let least = further it.front more it.front' more' {n = rest} (rw (sym cut, sym cut') is_rest) it.script in
+          omega only (least, it.costs, early, early', ap length it.from ∙ length-around it.front it.x' it.us,
+            ap length it.to ∙ length-around it.front' it.y' it.vs,
+            length-take (k - length it.front) (it.x' ∷ it.us), length-take (l - length it.front') (it.y' ∷ it.vs),
+            latest-le (λ x'. same x' y) xs, latest-le (λ y'. same x y') ys, row, column)
+      where
+        found : Found (λ x'. same x' y) xs k
+        found = latest-found (λ x'. same x' y) xs k row
+
+        found' : Found (λ y'. same x y') ys l
+        found' = latest-found (λ y'. same x y') ys l column
+
+        script : S (xs ++ [ x ]) (ys ++ [ y ]) (rest + (length xs - suc k) + 1 + (length ys - suc l))
+        script =
+            let cut : take k xs ≡ found.front = ap (λ n. take n xs) (sym found.at)
+              ∙ ap (take (length found.front)) found.from ∙ take_left found.front _ in
+            let cut' : take l ys ≡ found'.front = ap (λ n. take n ys) (sym found'.at)
+              ∙ ap (take (length found'.front)) found'.from ∙ take_left found'.front _ in
+            moved same Anything
+              (sym (append_assoc found.front (found.x' ∷ found.us) [ x ]) ∙ ap (λ it. it ++ [ x ]) (sym found.from))
+              (sym (append_assoc found'.front (found'.x' ∷ found'.us) [ y ]) ∙ ap (λ it. it ++ [ y ]) (sym found'.from))
+              (omega only (found.at, found'.at, ap length found.from ∙ length-around found.front found.x' found.us,
+                ap length found'.from ∙ length-around found'.front found'.x' found'.us))
+              (and_step same Anything (moved same Anything cut cut' refl is_rest.0)
+                (swap found.x' x found'.x' y found.us found'.us tt found.passes found'.passes))
+
+    -- But they don't matter if both are far away.
+    pub cell-far : (k l : ℕ)
+        → latest (λ x'. same x' y) xs ≡ suc k
+        → latest (λ y'. same x y') ys ≡ suc l
+        → suc k < length xs
+        → suc l < length ys
+        → Is (xs ++ [ x ]) (ys ++ [ y ]) (plain x y both left up)
+    cell-far k l row column far far' =
+        subst (Is (xs ++ [ x ]) (ys ++ [ y ])) omega
+          (least_next same Anything xs x ys y is_both is_left is_up (inr (le_refl _)) λ n it.
+            let before = latest-after (λ x'. same x' y) it.front it.x' it.us it.one in
+            let before' = latest-after (λ y'. same x y') it.front' it.y' it.vs it.other in
+            omega only (cost_le same Anything x y, around xs x ys y is_both it, it.costs, far, far',
+              before, row, ap (latest (λ x'. same x' y)) it.from,
+              before', column, ap (latest (λ y'. same x y')) it.to,
+              ap length it.from ∙ length-around it.front it.x' it.us,
+              ap length it.to ∙ length-around it.front' it.y' it.vs))

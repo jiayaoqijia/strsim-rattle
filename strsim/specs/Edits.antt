@@ -1,0 +1,24 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- One change to a list at a time, at any place
+
+from Prim.Native.Nat use suc, ℕ
+from std.List use List, ◌++◌, ◌∷◌
+from std.Logic use ◌⊎◌
+
+pub data Edit {A : Type 0} : List A → List A → Type 0 where
+  insert : (front : List A) (y : A) (back : List A) → Edit (front ++ back) (front ++ y ∷ back)
+  delete : (front : List A) (x : A) (back : List A) → Edit (front ++ x ∷ back) (front ++ back)
+  replace : (front : List A) (x y : A) (back : List A) → Edit (front ++ x ∷ back) (front ++ y ∷ back)
+
+pub data Exchange {A : Type 0} : List A → List A → Type 0 where
+  neighbours : (front : List A) (x x' : A) (back : List A) → Exchange (front ++ x ∷ x' ∷ back) (front ++ x' ∷ x ∷ back)
+
+abbrev pub EditOrExchange : {A : Type 0} → List A → List A → Type 0
+EditOrExchange xs ys = Edit xs ys ⊎ Exchange xs ys
+
+-- As many changes in a row as the number says
+pub data Changes {A : Type 0} (Change : List A → List A → Type 0) : List A → List A → ℕ → Type 0 where
+  none : {xs : List A} → Changes Change xs xs 0
+  next : {xs ys zs : List A} {n : ℕ} → Change xs ys → Changes Change ys zs n → Changes Change xs zs (suc n)

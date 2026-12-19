@@ -1,0 +1,12 @@
+{
+  "name": "strsim-rattle",
+  "version": "0.1.0",
+  "description": "Use strsim-rattle, proved edit distances for Rattle: Hamming, Levenshtein, optimal string alignment and Damerau-Levenshtein, for texts and for slices.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/strsim-rattle",
+  "repository": "https://github.com/jiayaoqijia/strsim-rattle"
+}

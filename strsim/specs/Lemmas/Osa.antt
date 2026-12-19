@@ -1,0 +1,145 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `osa` is the least cost of a script whose swaps have nothing in between, so it has a rule for the last elements too.
+
+from Prim.Native.Nat use min, ℕ, ◌+◌, ◌≤◌
+from Rattle.strsim.specs.Lemmas.Endings use
+    Swapped, all_deleted, all_inserted, and_step, least_next, least_same, moved, same_last, which
+from Rattle.strsim.specs.Distances use cost, osa
+from Rattle.strsim.specs.Scripts use Least, Nothing, Script, Step, delete, done, insert, meet, swap, then
+from native.List use length
+from native.Nat use le_refl
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} (same : A → A → Bool) where
+  abbrev T : List A → List A → ℕ → Type 0
+  T = Script same Nothing
+
+  pub osa-nil : (xs : List A) → osa same xs [] ≡ length xs
+  unfolding osa
+  osa-nil [] = refl
+  osa-nil (x ∷ xs) = refl
+
+  -- What each kind of first step costs at the most
+  pub osa-meet : (x : A) (xs : List A) (y : A) (ys : List A)
+        → osa same (x ∷ xs) (y ∷ ys) ≤ cost same x y + osa same xs ys
+  unfolding osa
+  osa-meet x [] y ys = omega
+  osa-meet x (x' ∷ xs) y [] = omega
+  osa-meet x (x' ∷ xs) y (y' ∷ ys) = grind
+
+  pub osa-delete : (x : A) (xs ys : List A) → osa same (x ∷ xs) ys ≤ 1 + osa same xs ys
+  unfolding osa
+  osa-delete x xs [] = omega (osa-nil xs)
+  osa-delete x [] (y ∷ ys) = omega
+  osa-delete x (x' ∷ xs) (y ∷ []) = omega
+  osa-delete x (x' ∷ xs) (y ∷ y' ∷ ys) = grind
+
+  pub osa-insert : (xs : List A) (y : A) (ys : List A) → osa same xs (y ∷ ys) ≤ 1 + osa same xs ys
+  unfolding osa
+  osa-insert [] y ys = omega
+  osa-insert (x ∷ []) y ys = omega
+  osa-insert (x ∷ x' ∷ xs) y [] = omega
+  osa-insert (x ∷ x' ∷ xs) y (y' ∷ ys) = grind
+
+  pub osa-swap : (x x' : A) (xs : List A) (y y' : A) (ys : List A)
+      → same x y' ≡ true → same x' y ≡ true
+      → osa same (x ∷ x' ∷ xs) (y ∷ y' ∷ ys) ≤ 1 + osa same xs ys
+  unfolding osa
+  osa-swap x x' xs y y' ys one other = rw (one, other) omega
+
+  pub osa_lower : {xs ys : List A} {n : ℕ} → T xs ys n → osa same xs ys ≤ n
+  unfolding osa
+  osa_lower done = omega
+  osa_lower (then step script) = by_step step (osa_lower script)
+    where
+      by_step : {us vs xs ys : List A} {m n : ℕ}
+        → Step same Nothing us vs m → osa same xs ys ≤ n → osa same (us ++ xs) (vs ++ ys) ≤ m + n
+      by_step {xs = xs} {ys} (meet x y) less = omega (osa-meet x xs y ys)
+      by_step {xs = xs} {ys} (delete x) less = omega (osa-delete x xs ys)
+      by_step {xs = xs} {ys} (insert y) less = omega (osa-insert xs y ys)
+      by_step {xs = xs} {ys} (swap x x' y y' us vs empty one other) less =
+          rw (empty.0, empty.1) (omega (osa-swap x x' xs y y' ys one other))
+
+  -- The costs of the first steps, in turn
+  pub met : (x : A) (xs : List A) (y : A) (ys : List A) {both left up : ℕ}
+      → T xs ys both → T xs (y ∷ ys) left → T (x ∷ xs) ys up
+      → T (x ∷ xs) (y ∷ ys) (min (cost same x y + both) (min (1 + left) (1 + up)))
+  met x xs y ys {both} {left} {up} one two three = elim (which (cost same x y + both) (min (1 + left) (1 + up))) [
+      inl it ↦ moved same Nothing refl refl (sym it) (then (meet x y) one)
+    | inr it ↦ elim (which (1 + left) (1 + up)) [
+        inl that ↦ moved same Nothing refl refl (omega only (it, that)) (then (delete x) two)
+      | inr that ↦ moved same Nothing refl refl (omega only (it, that)) (then (insert y) three)
+      ]
+    ]
+
+  pub osa_reached : (xs ys : List A) → T xs ys (osa same xs ys)
+  unfolding osa
+  osa_reached [] ys = all_inserted same Nothing ys
+  osa_reached (x ∷ xs) [] = all_deleted same Nothing (x ∷ xs)
+  osa_reached (x ∷ []) (y ∷ ys) =
+      met x [] y ys (osa_reached [] ys) (osa_reached [] (y ∷ ys)) (osa_reached (x ∷ []) ys)
+  osa_reached (x ∷ x' ∷ xs) (y ∷ []) =
+      met x (x' ∷ xs) y [] (osa_reached (x' ∷ xs) []) (osa_reached (x' ∷ xs) (y ∷ [])) (osa_reached (x ∷ x' ∷ xs) [])
+  osa_reached (x ∷ x' ∷ xs) (y ∷ y' ∷ ys) =
+      swapped (same x y') (same x' y) refl refl
+        (met x (x' ∷ xs) y (y' ∷ ys) (osa_reached (x' ∷ xs) (y' ∷ ys)) (osa_reached (x' ∷ xs) (y ∷ y' ∷ ys))
+          (osa_reached (x ∷ x' ∷ xs) (y' ∷ ys)))
+        (osa_reached xs ys)
+    where
+      swapped : (one other : Bool) → same x y' ≡ one → same x' y ≡ other → {without rest : ℕ}
+        → T (x ∷ x' ∷ xs) (y ∷ y' ∷ ys) without
+        → T xs ys rest
+        → T (x ∷ x' ∷ xs) (y ∷ y' ∷ ys) (cond (one && other) (min without (1 + rest)) without)
+      swapped true true one other {without} {rest} plain script = elim (which without (1 + rest)) [
+          inl it ↦ moved same Nothing refl refl (sym it) plain
+        | inr it ↦ moved same Nothing refl refl (sym it) (then (swap x x' y y' [] [] (refl, refl) one other) script)
+        ]
+      swapped true false _ _ plain _ = plain
+      swapped false _ _ _ plain _ = plain
+
+  pub osa_least : (xs ys : List A) → Least (T xs ys) (osa same xs ys)
+  osa_least xs ys = (osa_reached xs ys, λ n script. osa_lower script)
+
+  -- ---- The last elements
+
+  -- If the last two elements of both can't swap
+  pub osa-plain : (xs : List A) (x : A) (ys : List A) (y : A)
+      → ((front : List A) (x' : A) (front' : List A) (y' : A)
+        → xs ≡ front ++ [ x' ] → ys ≡ front' ++ [ y' ] → same x' y ≡ true → same x y' ≡ true → ⊥)
+      → osa same (xs ++ [ x ]) (ys ++ [ y ])
+        ≡ min (cost same x y + osa same xs ys)
+            (min (1 + osa same xs (ys ++ [ y ])) (1 + osa same (xs ++ [ x ]) ys))
+  osa-plain xs x ys y none =
+      least_same (osa_least (xs ++ [ x ]) (ys ++ [ y ]))
+        (least_next same Nothing xs x ys y (osa_least xs ys) (osa_least xs (ys ++ [ y ])) (osa_least (xs ++ [ x ]) ys)
+          (inr (le_refl _)) (λ n it. absurd (none it.front it.x' it.front' it.y'
+            (it.from ∙ ap (λ us. it.front ++ it.x' ∷ us) it.allowed.0)
+            (it.to ∙ ap (λ vs. it.front' ++ it.y' ∷ vs) it.allowed.1) it.one it.other)))
+      ∙ omega
+
+  pub osa-swapped : (xs : List A) (x' x : A) (ys : List A) (y' y : A)
+      → same x' y ≡ true
+      → same x y' ≡ true
+      → osa same (xs ++ [ x' ] ++ [ x ]) (ys ++ [ y' ] ++ [ y ])
+        ≡ min
+            (min (cost same x y + osa same (xs ++ [ x' ]) (ys ++ [ y' ]))
+              (min (1 + osa same (xs ++ [ x' ]) (ys ++ [ y' ] ++ [ y ]))
+                (1 + osa same (xs ++ [ x' ] ++ [ x ]) (ys ++ [ y' ]))))
+            (1 + osa same xs ys)
+  osa-swapped xs x' x ys y' y one other =
+      least_same (osa_least _ _)
+        (least_next same Nothing (xs ++ [ x' ]) x (ys ++ [ y' ]) y (osa_least _ _) (osa_least _ _) (osa_least _ _)
+          (inl (moved same Nothing (sym (append_assoc xs [ x' ] [ x ])) (sym (append_assoc ys [ y' ] [ y ])) omega
+            (and_step same Nothing (osa_reached xs ys) (swap x' x y' y [] [] (refl, refl) one other))))
+          (λ n it. omega only (others n it)))
+    where
+      others : (n : ℕ) → Swapped same Nothing (xs ++ [ x' ]) x (ys ++ [ y' ]) y n → 1 + osa same xs ys ≤ n
+      others n it =
+          let (p, _) = same_last xs x' it.front it.x' (it.from ∙ ap (λ us. it.front ++ it.x' ∷ us) it.allowed.0) in
+          let (q, _) = same_last ys y' it.front' it.y' (it.to ∙ ap (λ vs. it.front' ++ it.y' ∷ vs) it.allowed.1) in
+          omega only (osa_lower (moved same Nothing (sym p) (sym q) refl it.script), it.costs)

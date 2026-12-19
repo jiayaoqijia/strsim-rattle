@@ -1,0 +1,195 @@
+// Copyright 2026 The strsim-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The distances to all beginnings of `b`, for one more element of `a` at a time.
+//!
+//! A row has no place for the empty beginning, since that distance is the number of elements of `a`.
+
+use std::mem::swap;
+
+/// No list is so long that its length plus one is too large for a `usize`.
+///
+/// Only elements without a size can be 2 ^ 63 or more. This asks for that many bytes then, and the program ends.
+#[inline]
+fn limit<T>(list: &[T])
+    ensures { 2 * length list.now < 2 ^ 64 }
+{
+    if list.len() > isize::MAX as usize {
+        vec![0u8; list.len()].capacity();
+    }
+}
+
+/// The distances from no elements to all beginnings of `b`, which are 1, 2, 3 and so on.
+fn first_row<T>(b: &[T]) -> Vec<usize>
+    ensures { specs.Row (λ ys n. n ≡ length ys) b.now result }
+{
+    let mut row: Vec<usize> = Vec::with_capacity(b.len());
+    'fill: while row.len() < b.len() {
+        row.push(row.len() + 1);
+    }
+    row
+}
+
+pub(crate) fn levenshtein<T: PartialEq>(a: &[T], b: &[T]) -> usize
+    ensures { result ≡ specs.levenshtein T-PartialEq.eq a.now b.now }
+{
+    limit(a);
+    limit(b);
+    let mut row = first_row(b);
+    let mut result = b.len();
+    let mut i = 0;
+    'rows: while i < a.len() {
+        result = next_levenshtein(a, i, b, &mut row);
+        i += 1;
+    }
+    result
+}
+
+/// Replaces the row for the first `i` elements of `a` by the one for one more. Returns its last distance.
+fn next_levenshtein<T: PartialEq>(a: &[T], i: usize, b: &[T], row: &mut [usize]) -> usize
+    requires { i < length a.now }
+    requires small { 2 * length a.now < 2 ^ 64 × 2 * length b.now < 2 ^ 64 }
+    requires old { specs.Row (λ ys n. n ≡ specs.levenshtein T-PartialEq.eq (take i a.now) ys) b.now row.old }
+    ensures { result ≡ specs.levenshtein T-PartialEq.eq (take (i + 1) a.now) b.now }
+    ensures new { specs.Row (λ ys n. n ≡ specs.levenshtein T-PartialEq.eq (take (i + 1) a.now) ys) b.now row.new }
+{
+    let mut corner = i;
+    let mut left = i + 1;
+    let mut j = 0;
+    'columns: while j < b.len() {
+        let above = row[j];
+        let both = corner + (a[i] != b[j]) as usize;
+        left = both.min(above + 1).min(left + 1);
+        row[j] = left;
+        corner = above;
+        j += 1;
+    }
+    left
+}
+
+pub(crate) fn osa<T: PartialEq>(a: &[T], b: &[T]) -> usize
+    ensures { result ≡ specs.osa T-PartialEq.eq a.now b.now }
+{
+    limit(a);
+    limit(b);
+    let mut last = first_row(b);
+    let mut row = first_row(b);
+    let mut result = b.len();
+    let mut i = 0;
+    'rows: while i < a.len() {
+        result = next_osa(a, i, b, &last, &mut row);
+        swap(&mut last, &mut row);
+        i += 1;
+    }
+    result
+}
+
+/// The same with two rows, `last` for the first `i` elements of `a` and `row` for one less.
+fn next_osa<T: PartialEq>(a: &[T], i: usize, b: &[T], last: &[usize], row: &mut [usize]) -> usize
+    requires { i < length a.now }
+    requires small { 2 * length a.now < 2 ^ 64 × 2 * length b.now < 2 ^ 64 }
+    requires last { specs.Row (λ ys n. n ≡ specs.osa T-PartialEq.eq (take i a.now) ys) b.now last.now }
+    requires old { specs.Row (λ ys n. n ≡ specs.osa T-PartialEq.eq (take (i - 1) a.now) ys) b.now row.old }
+    ensures { result ≡ specs.osa T-PartialEq.eq (take (i + 1) a.now) b.now }
+    ensures new { specs.Row (λ ys n. n ≡ specs.osa T-PartialEq.eq (take (i + 1) a.now) ys) b.now row.new }
+{
+    // The distances from one element less, to the first `j` and to the first `j - 1` elements of `b`
+    let mut far = i.saturating_sub(1);
+    let mut farther = far;
+    let mut corner = i;
+    let mut left = i + 1;
+    let mut j = 0;
+    'columns: while j < b.len() {
+        let above = last[j];
+        let both = corner + (a[i] != b[j]) as usize;
+        left = both.min(left.min(above) + 1);
+        if i > 0 && j > 0 && a[i] == b[j - 1] && a[i - 1] == b[j] {
+            left = left.min(farther + 1);
+        }
+        farther = far;
+        far = row[j];
+        row[j] = left;
+        corner = above;
+        j += 1;
+    }
+    left
+}
+
+pub(crate) fn damerau_levenshtein<T: PartialEq>(a: &[T], b: &[T]) -> usize
+    ensures { specs.Least (specs.Script T-PartialEq.eq specs.Anything a.now b.now) result }
+{
+    limit(a);
+    limit(b);
+    let mut last = first_row(b);
+    let mut row = first_row(b);
+    let mut partners = vec![0; b.len()];
+    let mut before = vec![0; b.len()];
+    let mut result = b.len();
+    let mut i = 0;
+    'rows: while i < a.len() {
+        result = next_damerau(a, i, b, &last, &mut row, &mut partners, &mut before);
+        swap(&mut last, &mut row);
+        i += 1;
+    }
+    result
+}
+
+/// The same with swaps of elements that others may be between.
+///
+/// For each element of `b`, `partners` has one more than the place of the last element of `a` that is the same, or 0.
+/// `before` has the distance from what is before that one to what is before the element's left neighbour.
+fn next_damerau<T: PartialEq>(
+    a: &[T],
+    i: usize,
+    b: &[T],
+    last: &[usize],
+    row: &mut [usize],
+    partners: &mut [usize],
+    before: &mut [usize],
+) -> usize
+    requires { i < length a.now }
+    requires small { 2 * length a.now < 2 ^ 64 × 2 * length b.now < 2 ^ 64 }
+    requires last { specs.Row (specs.Cell T-PartialEq.eq (take i a.now)) b.now last.now }
+    requires old { specs.Row (specs.Cell T-PartialEq.eq (take (i - 1) a.now)) b.now row.old }
+    requires partners { specs.Partners T-PartialEq.eq (take i a.now) b.now partners.old before.old }
+    ensures { specs.Cell T-PartialEq.eq (take (i + 1) a.now) b.now result }
+    ensures new { specs.Row (specs.Cell T-PartialEq.eq (take (i + 1) a.now)) b.now row.new }
+    ensures partners { specs.Partners T-PartialEq.eq (take (i + 1) a.now) b.now partners.new before.new }
+{
+    let mut far = i.saturating_sub(1);
+    let mut beside = i;
+    let mut corner = i;
+    let mut left = i + 1;
+    // One more than the place of the last element of `b` so far that is the same as `a[i]`, or 0, and the distance
+    // to what is before it, from one element less
+    let mut partner = 0;
+    let mut rest = 0;
+    let mut j = 0;
+    'columns: while j < b.len() {
+        let above = last[j];
+        left = (left + 1).min(above + 1);
+        if a[i] == b[j] {
+            left = left.min(corner);
+            before[j] = beside;
+            partners[j] = i + 1;
+            partner = j + 1;
+            rest = far;
+        } else {
+            left = left.min(corner + 1);
+            let k = partners[j];
+            if k > 0 && partner > 0 {
+                if partner == j {
+                    left = left.min(before[j] + (i - k) + 1);
+                } else if k == i {
+                    left = left.min(rest + (j - partner) + 1);
+                }
+            }
+        }
+        far = row[j];
+        row[j] = left;
+        beside = corner;
+        corner = above;
+        j += 1;
+    }
+    left
+}

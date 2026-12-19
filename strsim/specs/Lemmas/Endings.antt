@@ -1,0 +1,255 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Scripts are read from the front, and the code goes from the back. So here the last step comes off.
+
+from Prim.Native.Nat use max, min, ℕ, ◌+◌, ◌≤◌
+from Rattle.strsim.specs.Distances use cost
+from Rattle.strsim.specs.Scripts use Least, Script, Step, delete, done, insert, meet, swap, then
+from native.List use length, length-append
+from std.Bool use Bool, cond, false, true
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  pub no_last : (xs : List A) (x : A) → xs ++ [ x ] ≡ [] → ⊥
+  no_last [] x same = grind_qf
+  no_last (a ∷ xs) x same = grind_qf
+
+  -- Two lists with one end each are the same only if both parts are.
+  pub same_last : (xs : List A) (x : A) (ys : List A) (y : A) → xs ++ [ x ] ≡ ys ++ [ y ] → (xs ≡ ys) × (x ≡ y)
+  same_last [] x [] y same = (refl, grind_qf)
+  same_last [] x (b ∷ ys) y same = absurd (no_last ys y grind_qf)
+  same_last (a ∷ xs) x [] y same = absurd (no_last xs x grind_qf)
+  same_last (a ∷ xs) x (b ∷ ys) y same =
+      let rest : xs ++ [ x ] ≡ ys ++ [ y ] = grind_qf in
+      let found = same_last xs x ys y rest in
+      (grind_qf (found.0), found.1)
+
+pub which : (a b : ℕ) → (min a b ≡ a) ⊎ (min a b ≡ b)
+which a b =
+    let cases : (a ≤ b) ⊎ (b ≤ a) = omega in
+    elim cases [ inl less ↦ inl (omega only less) | inr less ↦ inr (omega only less) ]
+
+pub least_same : {P : ℕ → Type 0} {m n : ℕ} → Least P m → Least P n → m ≡ n
+least_same {P} {m} {n} one other = omega only (one.1 n other.0, other.1 m one.0)
+
+mod _ {A : Type 0} (same : A → A → Bool) (Between : List A → List A → Type 0) where
+  abbrev S : List A → List A → ℕ → Type 0
+  S = Script same Between
+
+  pub moved : {xs xs' ys ys' : List A} {n n' : ℕ} → xs ≡ xs' → ys ≡ ys' → n ≡ n' → S xs ys n → S xs' ys' n'
+  moved p q r script = rw (sym p, sym q, sym r) script
+
+  pub joined : {xs ys xs' ys' : List A} {m n : ℕ} → S xs ys m → S xs' ys' n → S (xs ++ xs') (ys ++ ys') (m + n)
+  joined {n} done next = moved refl refl omega next
+  joined (then {us} {vs} {xs} {ys} {m} {n} step script) next =
+      moved (sym (append_assoc us xs _)) (sym (append_assoc vs ys _)) omega (then step (joined script next))
+
+  pub alone : {us vs : List A} {m : ℕ} → Step same Between us vs m → S us vs m
+  alone {us} {vs} step = moved (append-nil us) (append-nil vs) omega (then step done)
+
+  pub and_step : {xs ys us vs : List A} {m n : ℕ} → S xs ys n → Step same Between us vs m
+        → S (xs ++ us) (ys ++ vs) (n + m)
+  and_step script step = joined script (alone step)
+
+  -- A script that isn't empty has a last step.
+  pub record Ended (xs ys : List A) (n : ℕ) : Type 0 where
+    pub front : List A
+    pub front' : List A
+    pub us : List A
+    pub vs : List A
+    pub before : ℕ
+    pub last : ℕ
+    pub script : S front front' before
+    pub step : Step same Between us vs last
+    pub from : xs ≡ front ++ us
+    pub to : ys ≡ front' ++ vs
+    pub costs : n ≡ before + last
+
+  pub last_step : {xs ys : List A} {n : ℕ} → S xs ys n → ((xs ≡ []) × (ys ≡ []) × (n ≡ 0)) ⊎ Ended xs ys n
+  last_step done = inl (refl, refl, refl)
+  last_step (then {us} {vs} {xs} {ys} {m} {n} step script) = elim (last_step script) [
+      inl nothing ↦ inr (record {
+        front = [];
+        front' = [];
+        us = us;
+        vs = vs;
+        before = 0;
+        last = m;
+        script = done;
+        step = step;
+        from = ap (λ it. us ++ it) nothing.0 ∙ append-nil us;
+        to = ap (λ it. vs ++ it) nothing.1 ∙ append-nil vs;
+        costs = omega nothing.2;
+      })
+    | inr it ↦ inr (record {
+        front = us ++ it.front;
+        front' = vs ++ it.front';
+        us = it.us;
+        vs = it.vs;
+        before = m + it.before;
+        last = it.last;
+        script = then step it.script;
+        step = it.step;
+        from = ap (λ it. us ++ it) it.from ∙ sym (append_assoc us it.front it.us);
+        to = ap (λ it. vs ++ it) it.to ∙ sym (append_assoc vs it.front' it.vs);
+        costs = omega it.costs;
+      })
+    ]
+
+  -- What a script does if its last step is a swap of `x` and `y` with elements before them
+  pub record Swapped (xs : List A) (x : A) (ys : List A) (y : A) (n : ℕ) : Type 0 where
+    pub front : List A
+    pub front' : List A
+    pub x' : A
+    pub y' : A
+    pub us : List A
+    pub vs : List A
+    pub before : ℕ
+    pub script : S front front' before
+    pub allowed : Between us vs
+    pub one : same x' y ≡ true
+    pub other : same x y' ≡ true
+    pub from : xs ≡ front ++ x' ∷ us
+    pub to : ys ≡ front' ++ y' ∷ vs
+    pub costs : n ≡ before + (length us + 1 + length vs)
+
+  -- The four ways in which a script can end
+  pub ends : (xs : List A) (x : A) (ys : List A) (y : A) {n : ℕ} → S (xs ++ [ x ]) (ys ++ [ y ]) n
+      → ((m : ℕ) × S xs ys m × (n ≡ m + cost same x y))
+        ⊎ (((m : ℕ) × S xs (ys ++ [ y ]) m × (n ≡ m + 1))
+          ⊎ (((m : ℕ) × S (xs ++ [ x ]) ys m × (n ≡ m + 1)) ⊎ Swapped xs x ys y n))
+  ends xs x ys y {n} script = elim (last_step script) [
+      inl nothing ↦ absurd (no_last xs x nothing.0)
+    | inr it ↦ by_step it.step it.script it.from it.to it.costs
+    ]
+    where
+      by_step : {front front' us vs : List A} {before last : ℕ} → Step same Between us vs last → S front front' before
+        → xs ++ [ x ] ≡ front ++ us → ys ++ [ y ] ≡ front' ++ vs → n ≡ before + last
+        → ((m : ℕ) × S xs ys m × (n ≡ m + cost same x y))
+          ⊎ (((m : ℕ) × S xs (ys ++ [ y ]) m × (n ≡ m + 1))
+            ⊎ (((m : ℕ) × S (xs ++ [ x ]) ys m × (n ≡ m + 1)) ⊎ Swapped xs x ys y n))
+      by_step {front} {front'} {before = before} (meet a b) so_far from to costs =
+          let (p, q) = same_last xs x front a from in
+          let (p', q') = same_last ys y front' b to in
+          inl (before, moved (sym p) (sym p') refl so_far, rw (q, q') costs)
+      by_step {front} {front'} {before = before} (delete a) so_far from to costs =
+          let (p, q) = same_last xs x front a from in
+          inr (inl (before, moved (sym p) (sym (append-nil front') ∙ sym to) refl so_far, costs))
+      by_step {front} {front'} {before = before} (insert b) so_far from to costs =
+          let (p, q) = same_last ys y front' b to in
+          inr (inr (inl (before, moved (sym (append-nil front) ∙ sym from) (sym p) refl so_far, costs)))
+      by_step {front} {front'} {before = before} (swap a a' b b' us vs allowed one other) so_far from to costs =
+          let (p, q) = same_last xs x (front ++ a ∷ us) a' (from ∙ sym (append_assoc front (a ∷ us) [ a' ])) in
+          let (p', q') = same_last ys y (front' ++ b ∷ vs) b' (to ∙ sym (append_assoc front' (b ∷ vs) [ b' ])) in
+          inr (inr (inr (record {
+            front = front;
+            front' = front';
+            x' = a;
+            y' = b;
+            us = us;
+            vs = vs;
+            before = before;
+            script = so_far;
+            allowed = allowed;
+            one = rw q' one;
+            other = rw q other;
+            from = p;
+            to = p';
+            costs = costs;
+          })))
+
+  -- The least cost, from the least costs of what may come before the last step, and the best cost with a swap there
+  pub least_next : (xs : List A) (x : A) (ys : List A) (y : A) {both left up swapped : ℕ}
+      → Least (S xs ys) both
+      → Least (S xs (ys ++ [ y ])) left
+      → Least (S (xs ++ [ x ]) ys) up
+      → (S (xs ++ [ x ]) (ys ++ [ y ]) swapped
+          ⊎ (min (cost same x y + both) (min (1 + left) (1 + up)) ≤ swapped))
+      → ((n : ℕ) → Swapped xs x ys y n → min (min (cost same x y + both) (min (1 + left) (1 + up))) swapped ≤ n)
+      → Least (S (xs ++ [ x ]) (ys ++ [ y ])) (min (min (cost same x y + both) (min (1 + left) (1 + up))) swapped)
+  least_next xs x ys y {both} {left} {up} {swapped} is_both is_left is_up is_swapped others = (reached, least)
+    where
+      without : S (xs ++ [ x ]) (ys ++ [ y ]) (min (cost same x y + both) (min (1 + left) (1 + up)))
+      without = elim (which (cost same x y + both) (min (1 + left) (1 + up))) [
+          inl it ↦ moved refl refl (omega only it) (and_step is_both.0 (meet x y))
+        | inr it ↦ elim (which (1 + left) (1 + up)) [
+            inl that ↦
+              moved refl (append-nil (ys ++ [ y ])) (omega only (it, that)) (and_step is_left.0 (delete x))
+          | inr that ↦
+              moved (append-nil (xs ++ [ x ])) refl (omega only (it, that)) (and_step is_up.0 (insert y))
+          ]
+        ]
+
+      reached : S (xs ++ [ x ]) (ys ++ [ y ]) (min (min (cost same x y + both) (min (1 + left) (1 + up))) swapped)
+      reached = elim (which (min (cost same x y + both) (min (1 + left) (1 + up))) swapped) [
+          inl plain ↦ moved refl refl (sym plain) without
+        | inr best ↦ elim is_swapped [
+            inl it ↦ moved refl refl (sym best) it
+          | inr more ↦ moved refl refl (omega only more) without
+          ]
+        ]
+
+      least : (m : ℕ) → S (xs ++ [ x ]) (ys ++ [ y ]) m
+            → min (min (cost same x y + both) (min (1 + left) (1 + up))) swapped ≤ m
+      least m script = elim (ends xs x ys y script) [
+          inl (n, it, costs) ↦ omega only (is_both.1 n it, costs)
+        | inr (inl (n, it, costs)) ↦ omega only (is_left.1 n it, costs)
+        | inr (inr (inl (n, it, costs))) ↦ omega only (is_up.1 n it, costs)
+        | inr (inr (inr it)) ↦ others m it
+        ]
+
+  -- ---- Bounds
+
+  pub all_inserted : (ys : List A) → S [] ys (length ys)
+  all_inserted [] = done
+  all_inserted (y ∷ ys) = moved refl refl omega (then (insert y) (all_inserted ys))
+
+  pub all_deleted : (xs : List A) → S xs [] (length xs)
+  all_deleted [] = done
+  all_deleted (x ∷ xs) = moved refl refl omega (then (delete x) (all_deleted xs))
+
+  pub cost_le : (x y : A) → cost same x y ≤ 1
+  cost_le x y = small (same x y)
+    where
+      small : (b : Bool) → cond b 0 1 ≤ 1
+      small true = omega
+      small false = omega
+
+  pub all_met : (xs ys : List A) → (n : ℕ) × S xs ys n × (n ≤ max (length xs) (length ys))
+  all_met [] ys = (length ys, all_inserted ys, omega)
+  all_met (x ∷ xs) [] = (length (x ∷ xs), all_deleted (x ∷ xs), omega)
+  all_met (x ∷ xs) (y ∷ ys) =
+      let (n, script, small) = all_met xs ys in
+      (cost same x y + n, then (meet x y) script, omega only (small, cost_le x y))
+
+  -- A script has to make up for the difference in length.
+  pub not_shorter : {xs ys : List A} {n : ℕ} → S xs ys n → (length ys ≤ length xs + n) × (length xs ≤ length ys + n)
+  not_shorter done = (omega, omega)
+  not_shorter (then {us} {vs} {xs} {ys} step script) = by_step step (not_shorter script)
+    where
+      by_step : {us vs xs ys : List A} {m n : ℕ}
+        → Step same Between us vs m
+        → (length ys ≤ length xs + n) × (length xs ≤ length ys + n)
+        → (length (vs ++ ys) ≤ length (us ++ xs) + (m + n)) × (length (us ++ xs) ≤ length (vs ++ ys) + (m + n))
+      by_step (meet x y) both = (omega both, omega both)
+      by_step (delete x) both = (omega both, omega both)
+      by_step (insert y) both = (omega both, omega both)
+      by_step {xs = xs} {ys} (swap x x' y y' us vs _ _ _) both =
+          let left = length-append (us ++ [ x' ]) xs in
+          let right = length-append (vs ++ [ y' ]) ys in
+          (omega (both, left, right, length-append us [ x' ], length-append vs [ y' ]),
+            omega (both, left, right, length-append us [ x' ], length-append vs [ y' ]))
+
+  pub least_inserted : (ys : List A) → Least (S [] ys) (length ys)
+  least_inserted ys = (all_inserted ys, λ m script. omega (not_shorter script))
+
+  pub least_deleted : (xs : List A) → Least (S xs []) (length xs)
+  least_deleted xs = (all_deleted xs, λ m script. omega (not_shorter script))
+
+  pub least_le_max : {xs ys : List A} {n : ℕ} → Least (S xs ys) n → n ≤ max (length xs) (length ys)
+  least_le_max {xs} {ys} {n} least =
+      let (m, script, small) = all_met xs ys in
+      omega only (least.1 m script, small)

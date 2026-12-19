@@ -1,0 +1,18 @@
+-- Copyright 2026 The strsim-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the distances are, for proofs about programs that use them.
+
+pub mod Endings
+pub mod Levenshtein
+pub mod Osa
+pub mod Paths
+pub mod Swapping
+pub mod Swaps
+-- `lev_least`: the Levenshtein distance is the least number of elements to insert, delete or replace.
+pub from Paths use Edits, lev_least
+-- `osa_least`: it is the least cost of a script whose swaps have nothing between the two elements.
+pub from Osa use osa_least
+-- `swaps_least`: the least cost of a script with any swaps is the least number of elements to insert, delete or
+-- replace, or of neighbours to exchange.
+pub from Swapping use swaps_least
